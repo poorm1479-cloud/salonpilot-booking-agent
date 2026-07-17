@@ -1,0 +1,14 @@
+# NOTE: keep in sync with shared/types/enums/intent.ts
+from enum import StrEnum
+
+
+class IntentEnum(StrEnum):
+    BOOK_APPOINTMENT = "BOOK_APPOINTMENT"
+    CHANGE_APPOINTMENT = "CHANGE_APPOINTMENT"
+    CANCEL_APPOINTMENT = "CANCEL_APPOINTMENT"
+    ASK_SERVICE = "ASK_SERVICE"
+    ASK_PRICE = "ASK_PRICE"
+    ASK_HOURS = "ASK_HOURS"
+    ASK_LOCATION = "ASK_LOCATION"
+    TRANSFER_HUMAN = "TRANSFER_HUMAN"
+    UNKNOWN = "UNKNOWN"

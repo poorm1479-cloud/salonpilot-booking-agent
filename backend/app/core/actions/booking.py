@@ -1,0 +1,460 @@
+import logging
+import time
+from datetime import date, datetime, timezone
+from typing import Any
+
+from zoneinfo import ZoneInfo
+
+from app.core.business_hours import CLOSE_HOUR, OPEN_HOUR
+from app.core.session_manager.context import SessionContext
+from app.db.booking_repository import (
+    BookingNotFoundError,
+    BookingRepository,
+    SlotConflictError,
+)
+from app.db.tenant_timezone_cache import get_cached_tenant_timezone
+from app.db.booking_time import booking_window_to_utc
+from app.schemas.action import (
+    ActionErrorCode,
+    ActionExecutionError,
+    ActionSummary,
+    InvalidBookingField,
+)
+from app.schemas.enums.action import ActionEnum
+from app.schemas.state import BookingState
+
+logger = logging.getLogger(__name__)
+
+_BOOKING_COMMANDS = frozenset(
+    {
+        ActionEnum.SEARCH_SLOTS,
+        ActionEnum.CREATE_BOOKING,
+        ActionEnum.FIND_CANCELABLE_BOOKING,
+        ActionEnum.CANCEL_BOOKING,
+    }
+)
+
+
+class BookingAction:
+    """Booking-side effects backed by Supabase."""
+
+    def __init__(self, repository: BookingRepository) -> None:
+        self._repository = repository
+
+    def execute(
+        self,
+        command_type: ActionEnum,
+        context: SessionContext,
+        input_data: dict[str, Any],
+        started: float,
+    ) -> ActionSummary:
+        if command_type not in _BOOKING_COMMANDS:
+            raise ValueError(f"Not a booking command: {command_type}")
+        try:
+            if command_type == ActionEnum.SEARCH_SLOTS:
+                result = self.search_slots(context)
+            elif command_type == ActionEnum.CREATE_BOOKING:
+                result = self.create_booking(context)
+            elif command_type == ActionEnum.FIND_CANCELABLE_BOOKING:
+                result = self.find_cancelable_booking_for_confirmation(context)
+            else:
+                booking_id = context.state.pending_cancel_booking_id
+                result = self.cancel_booking(context, booking_id)
+        except ActionExecutionError as exc:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            return ActionSummary(
+                command_type=command_type,
+                input=input_data,
+                success=False,
+                result_summary=None,
+                duration_ms=duration_ms,
+                error=str(exc),
+                error_code=exc.error_code,
+                invalid_field=exc.invalid_field,
+            )
+        except Exception as exc:
+            logger.exception("Unexpected booking action failure: %s", command_type)
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            return ActionSummary(
+                command_type=command_type,
+                input=input_data,
+                success=False,
+                result_summary=None,
+                duration_ms=duration_ms,
+                error=type(exc).__name__,
+                error_code=ActionErrorCode.SYSTEM_ERROR,
+            )
+
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        return ActionSummary(
+            command_type=command_type,
+            input=input_data,
+            success=True,
+            result_summary=result,
+            duration_ms=duration_ms,
+            error=None,
+        )
+
+    def search_slots(self, context: SessionContext) -> list[dict[str, str]]:
+        booking = context.state.booking
+        self._validate_booking_for_search(booking)
+        tenant_id = self._require_tenant_id(context)
+        service = self._resolve_service(tenant_id, booking)
+        staff = self._resolve_staff(tenant_id)
+        target_date = self._parse_booking_date(booking)
+        timezone = self._require_tenant_timezone(tenant_id)
+        slots = self._repository.find_available_slots(
+            tenant_id,
+            staff.id,
+            service.duration_minutes,
+            target_date,
+            staff.name,
+            timezone,
+        )
+        if not slots:
+            raise ActionExecutionError(
+                "No slots returned",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="time",
+            )
+        return [
+            {"date": slot.date, "time": slot.time, "staff": slot.staff}
+            for slot in slots
+        ]
+
+    def create_booking(self, context: SessionContext) -> dict[str, Any]:
+        booking = context.state.booking
+        self._validate_booking_for_create(booking)
+        tenant_id = self._require_tenant_id(context)
+        service = self._resolve_service(tenant_id, booking)
+        staff = self._resolve_staff(tenant_id)
+        customer = self._resolve_customer_for_create(context)
+        timezone = self._require_tenant_timezone(tenant_id)
+        start_time, end_time = booking_window_to_utc(
+            booking.date or "",
+            booking.time or "",
+            service.duration_minutes,
+            timezone,
+        )
+        try:
+            record = self._repository.create_booking(
+                tenant_id,
+                service.id,
+                staff.id,
+                customer.id,
+                start_time,
+                end_time,
+            )
+        except SlotConflictError as exc:
+            raise ActionExecutionError(
+                "Slot conflict on insert",
+                error_code=ActionErrorCode.SLOT_CONFLICT,
+            ) from exc
+
+        return {
+            "booking_id": record.id,
+            "status": record.status,
+            "service": service.name,
+            "date": booking.date,
+            "time": booking.time,
+            "staff": staff.name,
+            "customer_id": customer.id,
+        }
+
+    def find_cancelable_booking_for_confirmation(
+        self,
+        context: SessionContext,
+    ) -> dict[str, Any]:
+        tenant_id = self._require_tenant_id(context)
+        customer = self._resolve_customer_for_cancel(context)
+        timezone_name = self._require_tenant_timezone(tenant_id)
+        records = self._repository.find_upcoming_bookings(
+            tenant_id,
+            customer.id,
+            timezone_name,
+        )
+        bookings: list[dict[str, str]] = []
+        for record in records:
+            service = self._repository.get_service_by_id(tenant_id, record.service_id)
+            service_name = service.name if service is not None else "appointment"
+            bookings.append(
+                {
+                    "booking_id": record.id,
+                    "service": service_name,
+                    "date": self._format_booking_local_date(
+                        record.start_time,
+                        timezone_name,
+                    ),
+                    "time": self._format_booking_local_time(
+                        record.start_time,
+                        timezone_name,
+                    ),
+                }
+            )
+        return {
+            "bookings": bookings,
+            "customer": {
+                "id": customer.id,
+                "name": customer.name,
+                "phone": customer.phone,
+            },
+        }
+
+    def cancel_booking(
+        self,
+        context: SessionContext,
+        booking_id: str | None,
+    ) -> dict[str, Any]:
+        if booking_id is None or not str(booking_id).strip():
+            raise ActionExecutionError(
+                "Missing booking id for cancel",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="date",
+            )
+        tenant_id = self._require_tenant_id(context)
+        booking = context.state.booking
+        try:
+            record = self._repository.cancel_booking(tenant_id, booking_id.strip())
+        except BookingNotFoundError as exc:
+            raise ActionExecutionError(
+                "Cancel booking failed",
+                error_code=ActionErrorCode.SYSTEM_ERROR,
+            ) from exc
+
+        return {
+            "booking_id": record.id,
+            "status": record.status,
+            "service": booking.service,
+            "date": booking.date,
+            "time": booking.time,
+        }
+
+    @staticmethod
+    def _format_booking_local_date(start_time: datetime, timezone_name: str) -> str:
+        normalized = timezone_name.strip()
+        if normalized in {"UTC", "Etc/UTC", "Z"}:
+            local = start_time.astimezone(timezone.utc)
+        else:
+            local = start_time.astimezone(ZoneInfo(normalized))
+        return local.strftime("%Y-%m-%d")
+
+    @staticmethod
+    def _format_booking_local_time(start_time: datetime, timezone_name: str) -> str:
+        normalized = timezone_name.strip()
+        if normalized in {"UTC", "Etc/UTC", "Z"}:
+            local = start_time.astimezone(timezone.utc)
+        else:
+            local = start_time.astimezone(ZoneInfo(normalized))
+        return local.strftime("%H:%M")
+
+    def _resolve_service(self, tenant_id: str, booking: BookingState):
+        name = (booking.service or "").strip()
+        service = self._repository.find_service_by_name(tenant_id, name)
+        if service is None:
+            raise ActionExecutionError(
+                "Service not offered",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="service",
+            )
+        return service
+
+    def _resolve_staff(self, tenant_id: str):
+        staff = self._repository.get_default_staff(tenant_id)
+        if staff is None:
+            raise ActionExecutionError(
+                "No active staff configured for tenant",
+                error_code=ActionErrorCode.SYSTEM_ERROR,
+            )
+        return staff
+
+    def _resolve_customer_for_create(self, context: SessionContext):
+        phone = context.state.customer.phone
+        if phone is None or not phone.strip():
+            raise ActionExecutionError(
+                "Missing customer phone for booking",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="phone",
+            )
+        tenant_id = self._require_tenant_id(context)
+        return self._repository.get_or_create_customer(
+            tenant_id,
+            phone,
+            context.state.customer.name,
+        )
+
+    def _resolve_customer_for_cancel(self, context: SessionContext):
+        phone = context.state.customer.phone
+        if phone is None or not phone.strip():
+            raise ActionExecutionError(
+                "Missing customer phone for cancel",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="phone",
+            )
+        tenant_id = self._require_tenant_id(context)
+        customer = self._repository.find_customer(tenant_id, phone)
+        if customer is None:
+            raise ActionExecutionError(
+                "Customer not found for cancel",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="phone",
+            )
+        return customer
+
+    def _require_tenant_timezone(self, tenant_id: str) -> str:
+        timezone = get_cached_tenant_timezone(tenant_id, repository=self._repository)
+        if timezone is None:
+            raise ActionExecutionError(
+                "Tenant timezone not found",
+                error_code=ActionErrorCode.SYSTEM_ERROR,
+            )
+        return timezone
+
+    @staticmethod
+    def _require_tenant_id(context: SessionContext) -> str:
+        raw = context.tenant_id
+        if raw is None or not raw.strip():
+            raise ActionExecutionError(
+                "Session has no tenant_id",
+                error_code=ActionErrorCode.SYSTEM_ERROR,
+            )
+        return raw.strip()
+
+    @staticmethod
+    def _parse_booking_date(booking: BookingState) -> date:
+        raw = booking.date
+        if raw is None:
+            raise ActionExecutionError(
+                "Missing date",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="date",
+            )
+        try:
+            return date.fromisoformat(raw.strip())
+        except ValueError as exc:
+            raise ActionExecutionError(
+                "Invalid date format",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="date",
+            ) from exc
+
+    @staticmethod
+    def _validate_booking_for_search(booking: BookingState) -> None:
+        BookingAction._require_fields(
+            booking,
+            service=True,
+            date=True,
+            time=True,
+        )
+        BookingAction._validate_date_not_past(booking)
+        BookingAction._validate_time_window(booking)
+
+    @staticmethod
+    def _validate_booking_for_create(booking: BookingState) -> None:
+        BookingAction._require_fields(
+            booking,
+            service=True,
+            date=True,
+            time=True,
+        )
+        BookingAction._validate_date_not_past(booking)
+        BookingAction._validate_time_window(booking)
+
+    @staticmethod
+    def _require_fields(
+        booking: BookingState,
+        *,
+        service: bool = False,
+        date: bool = False,
+        time: bool = False,
+        staff: bool = False,
+    ) -> None:
+        checks: list[tuple[bool, InvalidBookingField, str]] = [
+            (service, "service", "Missing service"),
+            (date, "date", "Missing date"),
+            (time, "time", "Missing time"),
+            (staff, "staff", "Missing staff"),
+        ]
+        for required, field, message in checks:
+            if required and not BookingAction._has_value(getattr(booking, field)):
+                raise ActionExecutionError(
+                    message,
+                    error_code=ActionErrorCode.VALIDATION_FAILED,
+                    invalid_field=field,
+                )
+
+    @staticmethod
+    def _validate_date_not_past(booking: BookingState) -> None:
+        raw = booking.date
+        if raw is None:
+            return
+        try:
+            parsed = date.fromisoformat(raw.strip())
+        except ValueError as exc:
+            raise ActionExecutionError(
+                "Invalid date format",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="date",
+            ) from exc
+        if parsed < date.today():
+            raise ActionExecutionError(
+                "Date is in the past",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="date",
+            )
+
+    @staticmethod
+    def _validate_time_window(booking: BookingState) -> None:
+        raw = booking.time
+        if raw is None:
+            # TEMPORARY debug logging
+            logger.warning(
+                "[DEBUG booking pipeline] _validate_time_window: raw_time=None skipped"
+            )
+            return
+        stripped = raw.strip()
+        try:
+            parsed = datetime.strptime(stripped, "%H:%M").time()
+        except ValueError as exc:
+            # TEMPORARY debug logging
+            logger.warning(
+                "[DEBUG booking pipeline] _validate_time_window: raw=%r stripped=%r "
+                "result=FAIL reason=parse_error error=%s",
+                raw,
+                stripped,
+                exc,
+            )
+            raise ActionExecutionError(
+                "Invalid time format",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="time",
+            ) from exc
+        if parsed.hour < OPEN_HOUR or parsed.hour >= CLOSE_HOUR:
+            # TEMPORARY debug logging
+            logger.warning(
+                "[DEBUG booking pipeline] _validate_time_window: raw=%r stripped=%r "
+                "parsed_hour=%s result=FAIL reason=outside_business_hours "
+                "(allowed hour %s-%s inclusive)",
+                raw,
+                stripped,
+                parsed.hour,
+                OPEN_HOUR,
+                CLOSE_HOUR - 1,
+            )
+            raise ActionExecutionError(
+                "Outside business hours",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="time",
+            )
+        # TEMPORARY debug logging
+        logger.warning(
+            "[DEBUG booking pipeline] _validate_time_window: raw=%r stripped=%r "
+            "parsed_hour=%s parsed_time=%s result=PASS",
+            raw,
+            stripped,
+            parsed.hour,
+            parsed.strftime("%H:%M"),
+        )
+
+    @staticmethod
+    def _has_value(value: str | None) -> bool:
+        return value is not None and value.strip() != ""

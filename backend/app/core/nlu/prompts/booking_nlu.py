@@ -33,4 +33,14 @@ Rules:
 - Preserve informal date/time phrases (e.g. "tomorrow", "3pm") in entity strings.
 - If the user is unclear but the message is understandable, pick the best intent and lower "confidence"; do not refuse.
 - Do not include keys other than intent, confidence, and entities.
+
+Intent disambiguation (BOOK_APPOINTMENT vs informational intents):
+- Use BOOK_APPOINTMENT when the user wants to actually book an appointment, even if the wording is awkward or ungrammatical. Examples: "want to book haircut", "book to haircut", "can I get a haircut appointment" — all are BOOK_APPOINTMENT.
+- Use ASK_SERVICE, ASK_PRICE, ASK_HOURS, or ASK_LOCATION only when the user is asking for information alone, with no booking intent. Examples: "what services do you offer" → ASK_SERVICE; "how much is a haircut" → ASK_PRICE; "what are your hours" → ASK_HOURS; "where are you located" → ASK_LOCATION.
+- When ambiguous, lean toward BOOK_APPOINTMENT rather than an informational intent — callers are more likely to be trying to book.
+
+Intent disambiguation (GREETING):
+- Use GREETING for pure greetings with no booking, cancellation, or question intent. Examples: "hi", "hello", "hey", "good morning".
+- If a greeting appears together with another intent (e.g. "Hi, I'd like to book a haircut"), classify the actual intent (BOOK_APPOINTMENT, etc.), not GREETING.
+- Use GREETING only when the message is a greeting alone with nothing else to act on.
 """

@@ -5,6 +5,36 @@ from app.core.nlu.providers.base import NLUProvider
 from app.core.session_manager.context import SessionContext
 
 
+def _looks_like_pure_greeting(lower: str) -> bool:
+    if _looks_like_booking(lower) or "cancel" in lower or "change" in lower:
+        return False
+    if any(
+        kw in lower
+        for kw in (
+            "price",
+            "service",
+            "hours",
+            "location",
+            "human",
+            "agent",
+            "representative",
+            "book",
+            "appointment",
+        )
+    ):
+        return False
+    stripped = lower.strip().rstrip("!.?,")
+    return stripped in (
+        "hi",
+        "hello",
+        "hey",
+        "howdy",
+        "good morning",
+        "good afternoon",
+        "good evening",
+    )
+
+
 def _looks_like_booking(lower: str) -> bool:
     if "cancel" in lower:
         return False
@@ -51,6 +81,8 @@ class MockNLUProvider(NLUProvider):
             intent = "ASK_LOCATION"
         if "human" in lower or "agent" in lower or "representative" in lower:
             intent = "TRANSFER_HUMAN"
+        if intent is None and _looks_like_pure_greeting(lower):
+            intent = "GREETING"
 
         if "tomorrow" in lower:
             entities["date"] = "tomorrow"

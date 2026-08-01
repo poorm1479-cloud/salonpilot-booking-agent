@@ -43,21 +43,51 @@ class SupabaseSessionStore(SessionStore):
             return self._client_override
         return get_supabase_client()
 
-    def create(self, context: SessionContext) -> SessionContext:
+    def create(
+        self,
+        context: SessionContext,
+        *,
+        channel: str = "web_debug",
+        external_id: str | None = None,
+    ) -> SessionContext:
         if not context.tenant_id:
             raise ValueError("tenant_id is required for Supabase session storage")
-        payload = {
+        payload: dict[str, Any] = {
             "id": context.session_id,
             "tenant_id": context.tenant_id,
-            "channel": "web_debug",
+            "channel": channel,
             "stage": context.state.stage.value,
             "state": context.state.model_dump(mode="json"),
             "turn_index": context.turn_index,
         }
+        if external_id is not None:
+            payload["external_id"] = external_id
         inserted = self._client.table("conversations").insert(payload).execute()
         rows = inserted.data or []
         if not rows:
             raise RuntimeError("Failed to create conversation session")
+        return _row_to_context(rows[0])
+
+    def find_active_session(
+        self,
+        tenant_id: str,
+        channel: str,
+        external_id: str,
+    ) -> SessionContext | None:
+        response = (
+            self._client.table("conversations")
+            .select("id, tenant_id, turn_index, stage, state")
+            .eq("tenant_id", tenant_id)
+            .eq("channel", channel)
+            .eq("external_id", external_id)
+            .is_("ended_at", "null")
+            .order("updated_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        rows = response.data or []
+        if not rows:
+            return None
         return _row_to_context(rows[0])
 
     def get(self, session_id: str) -> SessionContext | None:

@@ -7,3 +7,4 @@ class ChannelEnum(StrEnum):
     TWILIO = "TWILIO"
     CHAT = "CHAT"
     SMS = "SMS"
+    VOICE = "VOICE"

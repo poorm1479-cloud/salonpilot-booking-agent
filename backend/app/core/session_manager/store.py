@@ -6,7 +6,22 @@ from app.schemas.state import StateSnapshot
 
 class SessionStore(ABC):
     @abstractmethod
-    def create(self, context: SessionContext) -> SessionContext:
+    def create(
+        self,
+        context: SessionContext,
+        *,
+        channel: str = "web_debug",
+        external_id: str | None = None,
+    ) -> SessionContext:
+        ...
+
+    @abstractmethod
+    def find_active_session(
+        self,
+        tenant_id: str,
+        channel: str,
+        external_id: str,
+    ) -> SessionContext | None:
         ...
 
     @abstractmethod

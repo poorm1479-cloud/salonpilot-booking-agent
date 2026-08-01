@@ -3,4 +3,5 @@ export enum ChannelEnum {
   TWILIO = "TWILIO",
   CHAT = "CHAT",
   SMS = "SMS",
+  VOICE = "VOICE",
 }

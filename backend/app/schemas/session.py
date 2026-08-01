@@ -4,7 +4,7 @@ from app.schemas.enums.stage import StageEnum
 
 
 class CreateSessionRequest(BaseModel):
-    tenant_id: str | None = None
+    tenant_id: str
 
 
 class CreateSessionResponse(BaseModel):

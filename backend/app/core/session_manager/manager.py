@@ -10,8 +10,21 @@ class SessionManager:
     def __init__(self, store: SessionStore) -> None:
         self._store = store
 
-    def create_session(self, tenant_id: str | None = None) -> SessionContext:
+    def create_session(
+        self,
+        tenant_id: str | None = None,
+        *,
+        channel: str = "web_debug",
+        external_id: str | None = None,
+        initial_customer: CustomerState | dict[str, object] | None = None,
+    ) -> SessionContext:
         session_id = str(uuid4())
+        customer = CustomerState()
+        if initial_customer is not None:
+            if isinstance(initial_customer, CustomerState):
+                customer = initial_customer.model_copy(deep=True)
+            else:
+                customer = CustomerState.model_validate(initial_customer)
         initial_state = StateSnapshot(
             stage=StageEnum.START,
             booking=BookingState(
@@ -20,11 +33,7 @@ class SessionManager:
                 time=None,
                 staff=None,
             ),
-            customer=CustomerState(
-                id=None,
-                name=None,
-                phone=None,
-            ),
+            customer=customer,
             offered_slots=[],
             selected_slot_id=None,
             conversation_history=[],
@@ -35,7 +44,45 @@ class SessionManager:
             turn_index=0,
             state=initial_state,
         )
-        return self._store.create(context)
+        return self._store.create(
+            context,
+            channel=channel,
+            external_id=external_id,
+        )
+
+    def find_active_session(
+        self,
+        tenant_id: str,
+        channel: str,
+        external_id: str,
+    ) -> SessionContext | None:
+        return self._store.find_active_session(
+            tenant_id,
+            channel,
+            external_id,
+        )
+
+    def find_or_create_session(
+        self,
+        tenant_id: str,
+        channel: str,
+        external_id: str | None = None,
+        initial_customer: CustomerState | dict[str, object] | None = None,
+    ) -> SessionContext:
+        if external_id is not None:
+            active = self._store.find_active_session(
+                tenant_id,
+                channel,
+                external_id,
+            )
+            if active is not None:
+                return active
+        return self.create_session(
+            tenant_id,
+            channel=channel,
+            external_id=external_id,
+            initial_customer=initial_customer,
+        )
 
     def get_session(self, session_id: str) -> SessionContext | None:
         return self._store.get(session_id)

@@ -1,21 +1,27 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from postgrest.exceptions import APIError
 
+from app.auth.dependencies import get_current_auth_user_id
 from app.core.session_manager.manager import SessionManager
-from app.dependencies import get_session_manager
+from app.db.tenant_repository import TenantRepository
+from app.dependencies import get_session_manager, get_tenant_repository
 from app.schemas.session import CreateSessionRequest, CreateSessionResponse
 
 router = APIRouter(tags=["sessions"])
-
-# TODO: when POST /tenants is implemented, it must also create a default `staff`
-# row linked to the owner's tenant_member_id (MVP assumes 1 stylist per tenant).
 
 
 @router.post("/sessions", response_model=CreateSessionResponse)
 def create_session(
     request: CreateSessionRequest,
+    auth_user_id: str = Depends(get_current_auth_user_id),
     session_manager: SessionManager = Depends(get_session_manager),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
 ) -> CreateSessionResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, request.tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
     try:
         context = session_manager.create_session(tenant_id=request.tenant_id)
     except ValueError as exc:

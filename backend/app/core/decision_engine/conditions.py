@@ -253,6 +253,36 @@ def offered_slots_from_action_result(result_summary: object) -> list[str] | None
     return offered if offered else None
 
 
+def reset_for_new_task(
+    state: StateSnapshot, *, keep_customer_info: bool = True
+) -> StateSnapshot:
+    """Return a fresh StateSnapshot for starting a new request,
+    clearing everything specific to the just-finished flow."""
+    if keep_customer_info:
+        customer = state.customer.model_copy(
+            update={
+                "phone_confirmed": False,
+                "phone_format_invalid": False,
+            },
+        )
+    else:
+        customer = CustomerState()
+
+    return state.model_copy(
+        update={
+            "stage": StageEnum.START,
+            "booking": BookingState(),
+            "customer": customer,
+            "selected_slot_id": None,
+            "offered_slots": [],
+            "offered_cancel_bookings": [],
+            "pending_cancel_booking_id": None,
+            "pending_cancel_customer_name": None,
+            "cancel_name_retry_used": False,
+        },
+    )
+
+
 def clear_offered_slot_selection(state: StateSnapshot) -> StateSnapshot:
     return state.model_copy(update={"offered_slots": [], "selected_slot_id": None})
 

@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from app.schemas.action import ActionCommand, InvalidBookingField
 from app.schemas.enums.stage import StageEnum
+from app.schemas.state import StateSnapshot
 
 
 class DecisionType(StrEnum):
@@ -35,3 +36,4 @@ class DecisionSummary(BaseModel):
     clear_pending_cancel: bool = False
     cancel_name_retry_used: bool | None = None
     clear_cancel_name_retry: bool = False
+    next_state: StateSnapshot | None = None

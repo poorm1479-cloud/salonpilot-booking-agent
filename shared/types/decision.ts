@@ -1,5 +1,6 @@
 import { ActionCommand, InvalidBookingField } from "./action";
 import { StageEnum } from "./enums/stage";
+import { StateSnapshot } from "./state";
 
 export enum DecisionType {
   ASK_MORE_INFO = "ASK_MORE_INFO",
@@ -41,4 +42,5 @@ export type DecisionSummary = {
   clear_pending_cancel?: boolean;
   cancel_name_retry_used?: boolean | null;
   clear_cancel_name_retry?: boolean;
+  next_state?: StateSnapshot | null;
 };

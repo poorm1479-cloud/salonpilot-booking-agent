@@ -245,7 +245,8 @@ def test_resolve_create_booking_system_error():
     decision = policy.resolve(_confirming_context(), command, result)
 
     assert decision.action_command is None
-    assert decision.next_stage == StageEnum.TRANSFERRED
+    assert decision.next_stage == StageEnum.START
+    assert decision.next_state is not None
     assert "connect" in (decision.response_prompt or "").lower()
 
 

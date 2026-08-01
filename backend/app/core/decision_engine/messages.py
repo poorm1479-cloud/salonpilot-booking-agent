@@ -3,6 +3,7 @@
 from app.core.decision_engine.conditions import parse_offered_slot_id
 from app.schemas.action import ActionErrorCode
 from app.schemas.enums.action import ActionEnum
+from app.schemas.enums.intent import IntentEnum
 
 
 def message_for_action(command_type: ActionEnum, *, success: bool) -> str | None:
@@ -152,8 +153,47 @@ def confirm_phone_prompt(phone: str) -> str:
     return f"I have your number as {phone} — is that right for your booking confirmation?"
 
 
+def change_not_supported_prompt() -> str:
+    return (
+        "Sorry, we don't support rescheduling appointments yet. "
+        "Would you like to cancel your existing booking and make a new one instead?"
+    )
+
+
+def greeting_prompt() -> str:
+    return (
+        "Hi there! Would you like help booking an appointment, "
+        "or do you have a question I can help with?"
+    )
+
+
 def fallback_prompt() -> str:
     return "Could you tell me a bit more about what you need?"
+
+
+def message_for_info_intent(intent: IntentEnum) -> str:
+    if intent == IntentEnum.ASK_SERVICE:
+        return (
+            "We offer a variety of services. "
+            "I'll have someone confirm the details for you — "
+            "would you like help booking an appointment?"
+        )
+    if intent == IntentEnum.ASK_PRICE:
+        return (
+            "Pricing varies by service, so it's best to have someone "
+            "give you an exact quote. Would you like to book first?"
+        )
+    if intent == IntentEnum.ASK_HOURS:
+        return (
+            "I'll check the exact business hours with someone for you. "
+            "Would you like help booking an appointment?"
+        )
+    if intent == IntentEnum.ASK_LOCATION:
+        return (
+            "Someone on our team can help with location details. "
+            "Would you like help booking an appointment?"
+        )
+    return fallback_prompt()
 
 
 def reselect_slot_prompt(offered_slots: list[str]) -> str:

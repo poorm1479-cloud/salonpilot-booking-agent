@@ -1,0 +1,316 @@
+import logging
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi.responses import Response
+from twilio.twiml.messaging_response import MessagingResponse
+
+from app.adapters.twilio.mapper import (
+    error_twiml,
+    greeting_twiml,
+    no_input_twiml,
+    processing_twiml,
+    turn_result_to_twiml,
+)
+from app.adapters.twilio.pending_decisions import pending_decisions
+from app.auth.twilio_signature import verify_twilio_signature
+from app.core.conversation.orchestrator import ConversationOrchestrator
+from app.core.session_manager.context import SessionContext
+from app.core.session_manager.manager import SessionManager
+from app.db.tenant_repository import TenantRepository
+from app.dependencies import (
+    get_conversation_orchestrator,
+    get_session_manager,
+    get_tenant_repository,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/twilio", tags=["twilio"])
+
+VOICE_CHANNEL = "voice"
+VOICE_GREETING = (
+    "Hello, this is the booking assistant. "
+    "Please tell me if you'd like to book, change, or cancel an appointment."
+)
+MAX_NO_INPUT_RETRIES = 2
+
+_gather_retry_counts: dict[str, int] = {}
+
+
+def _twiml_xml(content: str) -> Response:
+    return Response(content=content, media_type="text/xml")
+
+
+def _twiml_response(message: str) -> Response:
+    response = MessagingResponse()
+    response.message(message)
+    return Response(content=str(response), media_type="application/xml")
+
+
+def _voice_session_for_call(
+    session_manager: SessionManager,
+    tenant_id: str,
+    call_sid: str,
+) -> SessionContext | None:
+    return session_manager.find_active_session(tenant_id, VOICE_CHANNEL, call_sid)
+
+
+@router.post("/sms")
+async def sms_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    _: None = Depends(verify_twilio_signature),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+    session_manager: SessionManager = Depends(get_session_manager),
+    orchestrator: ConversationOrchestrator = Depends(get_conversation_orchestrator),
+) -> Response:
+    form = await request.form()
+    from_number = form.get("From")
+    to_number = form.get("To")
+    body = str(form.get("Body", "")).strip()
+
+    if not isinstance(from_number, str) or not from_number:
+        logger.warning("Twilio SMS webhook missing From number")
+        return _twiml_response("Sorry, we could not process your message.")
+    if not isinstance(to_number, str) or not to_number:
+        logger.warning("Twilio SMS webhook missing To number")
+        return _twiml_response("Sorry, we could not process your message.")
+
+    tenant_id = tenant_repository.find_tenant_by_phone_number(to_number)
+    if tenant_id is None:
+        logger.warning("No tenant for Twilio number %s", to_number)
+        return _twiml_response(
+            "Sorry, this number is not configured for booking.",
+        )
+
+    context = session_manager.find_or_create_session(
+        tenant_id,
+        channel="sms",
+        external_id=from_number,
+    )
+
+    if context.turn_index == 0 and context.state.customer.phone is None:
+        prefilled_state = context.state.model_copy(
+            update={
+                "customer": context.state.customer.model_copy(
+                    update={
+                        "phone": from_number,
+                        "phone_confirmed": True,
+                    },
+                ),
+            },
+        )
+        context = session_manager.update_state(context.session_id, prefilled_state)
+
+    try:
+        turn_result = await orchestrator.handle_turn(
+            session_id=context.session_id,
+            user_text=body,
+            channel="sms",
+            background_tasks=background_tasks,
+        )
+    except ValueError as exc:
+        logger.exception("Invalid SMS turn for session %s", context.session_id)
+        if "Session not found" in str(exc):
+            return _twiml_response("Sorry, your session expired. Please try again.")
+        return _twiml_response("Sorry, we could not process your message.")
+    except Exception:
+        logger.exception("Orchestrator failed during SMS turn")
+        return _twiml_response("Sorry, something went wrong. Please try again later.")
+
+    return _twiml_response(turn_result.message.text)
+
+
+@router.post("/voice")
+async def voice_start(
+    request: Request,
+    _: None = Depends(verify_twilio_signature),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+    session_manager: SessionManager = Depends(get_session_manager),
+) -> Response:
+    form = await request.form()
+    from_number = form.get("From")
+    to_number = form.get("To")
+    call_sid = form.get("CallSid")
+
+    if not isinstance(from_number, str) or not from_number:
+        logger.warning("Twilio voice webhook missing From number")
+        return _twiml_xml(error_twiml("Sorry, we couldn't start your call."))
+    if not isinstance(to_number, str) or not to_number:
+        logger.warning("Twilio voice webhook missing To number")
+        return _twiml_xml(error_twiml("Sorry, we couldn't start your call."))
+    if not isinstance(call_sid, str) or not call_sid:
+        logger.warning("Twilio voice webhook missing CallSid")
+        return _twiml_xml(error_twiml("Sorry, we couldn't start your call."))
+
+    tenant_id = tenant_repository.find_tenant_by_phone_number(to_number)
+    if tenant_id is None:
+        logger.warning("No tenant for Twilio number %s", to_number)
+        return _twiml_xml(
+            error_twiml("Sorry, this number is not configured for booking."),
+        )
+
+    session_manager.find_or_create_session(
+        tenant_id,
+        channel=VOICE_CHANNEL,
+        external_id=call_sid,
+        initial_customer={"phone": from_number, "phone_confirmed": True},
+    )
+    _gather_retry_counts[call_sid] = 0
+
+    response = _twiml_xml(greeting_twiml(VOICE_GREETING))
+    logger.warning(f"[VOICE RESPONSE] {str(response)}")
+    return response
+
+
+@router.post("/voice/gather")
+async def voice_gather(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    _: None = Depends(verify_twilio_signature),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+    session_manager: SessionManager = Depends(get_session_manager),
+    orchestrator: ConversationOrchestrator = Depends(get_conversation_orchestrator),
+) -> Response:
+    form = await request.form()
+    logger.warning(f"[GATHER HIT] CallSid={form.get('CallSid')}, "
+                   f"SpeechResult={form.get('SpeechResult')!r}")
+    call_sid = form.get("CallSid")
+    to_number = form.get("To")
+    speech_result = form.get("SpeechResult")
+    speech_text = str(speech_result).strip() if speech_result is not None else ""
+
+    if not isinstance(call_sid, str) or not call_sid:
+        return _twiml_xml(error_twiml("Sorry, we couldn't verify your call details."))
+    if not isinstance(to_number, str) or not to_number:
+        return _twiml_xml(error_twiml("Sorry, we couldn't verify your call details."))
+
+    tenant_id = tenant_repository.find_tenant_by_phone_number(to_number)
+    if tenant_id is None:
+        return _twiml_xml(error_twiml("Sorry, we couldn't find this service."))
+
+    context = _voice_session_for_call(session_manager, tenant_id, call_sid)
+    if context is None:
+        return _twiml_xml(
+            error_twiml("Sorry, we couldn't find your call session. Please call again."),
+        )
+
+    if not speech_text:
+        retry_count = _gather_retry_counts.get(call_sid, 0) + 1
+        _gather_retry_counts[call_sid] = retry_count
+        return _twiml_xml(
+            no_input_twiml(retry_count, max_retries=MAX_NO_INPUT_RETRIES),
+        )
+
+    _gather_retry_counts[call_sid] = 0
+
+    try:
+        decided = await orchestrator.prepare_decided_turn(
+            context.session_id,
+            speech_text,
+            VOICE_CHANNEL,
+        )
+    except ValueError:
+        logger.exception("Voice gather failed for session %s", context.session_id)
+        return _twiml_xml(error_twiml("Sorry, something went wrong while processing your request."))
+    except Exception:
+        logger.exception("Orchestrator failed during voice gather")
+        return _twiml_xml(error_twiml("Sorry, a temporary error occurred. Please try again."))
+
+    if decided.decision.action_command is not None:
+        pending_decisions.put(
+            context.session_id,
+            decision=decided.decision,
+            channel=VOICE_CHANNEL,
+            user_text=decided.user_text,
+            nlu_result=decided.nlu_result,
+            merged_context=decided.merged_context,
+        )
+        return _twiml_xml(processing_twiml())
+
+    try:
+        turn_result = await orchestrator.execute_decided_turn(
+            context.session_id,
+            decided.decision,
+            VOICE_CHANNEL,
+            background_tasks=background_tasks,
+            user_text=decided.user_text,
+            nlu_result=decided.nlu_result,
+            merged_context=decided.merged_context,
+            session_load_ms=decided.session_load_ms,
+            nlu_ms=decided.nlu_ms,
+            decision_ms=decided.decision_ms,
+            decide_started=decided.decide_started,
+        )
+    except Exception:
+        logger.exception("Voice gather execute failed for session %s", context.session_id)
+        return _twiml_xml(error_twiml("Sorry, something went wrong while processing your request."))
+
+    transfer_phone = None
+    if context.tenant_id:
+        transfer_phone = tenant_repository.get_transfer_phone_number(context.tenant_id)
+
+    return _twiml_xml(
+        turn_result_to_twiml(
+            turn_result,
+            transfer_phone_number=transfer_phone,
+        ),
+    )
+
+
+@router.post("/voice/process")
+async def voice_process(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    _: None = Depends(verify_twilio_signature),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+    session_manager: SessionManager = Depends(get_session_manager),
+    orchestrator: ConversationOrchestrator = Depends(get_conversation_orchestrator),
+) -> Response:
+    form = await request.form()
+    call_sid = form.get("CallSid")
+    to_number = form.get("To")
+
+    if not isinstance(call_sid, str) or not call_sid:
+        return _twiml_xml(error_twiml("Sorry, we couldn't verify your call details."))
+    if not isinstance(to_number, str) or not to_number:
+        return _twiml_xml(error_twiml("Sorry, we couldn't verify your call details."))
+
+    tenant_id = tenant_repository.find_tenant_by_phone_number(to_number)
+    if tenant_id is None:
+        return _twiml_xml(error_twiml("Sorry, we couldn't find this service."))
+
+    context = _voice_session_for_call(session_manager, tenant_id, call_sid)
+    if context is None:
+        return _twiml_xml(
+            error_twiml("Sorry, we couldn't find your call session. Please call again."),
+        )
+
+    pending = pending_decisions.pop(context.session_id)
+    if pending is None:
+        return _twiml_xml(
+            error_twiml("Sorry, we couldn't find your pending request. Please try again."),
+        )
+
+    try:
+        turn_result = await orchestrator.execute_decided_turn(
+            context.session_id,
+            pending.decision,
+            pending.channel,
+            background_tasks=background_tasks,
+            user_text=pending.user_text,
+            nlu_result=pending.nlu_result,
+            merged_context=pending.merged_context,
+        )
+    except Exception:
+        logger.exception("Voice process failed for session %s", context.session_id)
+        return _twiml_xml(error_twiml("Sorry, something went wrong while processing your request."))
+
+    transfer_phone = tenant_repository.get_transfer_phone_number(tenant_id)
+
+    return _twiml_xml(
+        turn_result_to_twiml(
+            turn_result,
+            transfer_phone_number=transfer_phone,
+        ),
+    )

@@ -8,6 +8,7 @@ load_dotenv()
 
 from fastapi import FastAPI
 
+from app.adapters.twilio import router as twilio_router
 from app.adapters.web_debug import router as web_debug_router
 from app.api.health import router as health_router
 from app.api.session import router as session_router
@@ -60,3 +61,4 @@ app.include_router(health_router)
 app.include_router(session_router)
 app.include_router(tenants_router)
 app.include_router(web_debug_router)
+app.include_router(twilio_router)

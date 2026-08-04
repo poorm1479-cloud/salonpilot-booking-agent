@@ -5,8 +5,10 @@ from zoneinfo import available_timezones
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
+from app.api.rate_limit import check_serpapi_search_rate_limit
 from app.auth.dependencies import get_current_auth_user_id
 from app.db.places_client import PlaceLookupError, fetch_place_details
+from app.db.serpapi_client import PlaceSearchResult, SerpApiError, search_places
 from app.db.tenant_repository import TenantCreationError, TenantRepository
 from app.db.timezone_resolver import (
     TimezoneResolutionError,
@@ -27,6 +29,9 @@ class CreateTenantRequest(BaseModel):
     address: str | None = None
     zip_code: str | None = None
     confirmed_timezone: str | None = None
+    lat: float | None = None
+    lng: float | None = None
+    google_place_id: str | None = None
 
 
 class CreateTenantResponse(BaseModel):
@@ -44,6 +49,32 @@ class ResolveTimezoneResponse(BaseModel):
 
 class IanaTimezonesResponse(BaseModel):
     timezones: list[str]
+
+
+class SearchPlacesResponse(BaseModel):
+    results: list[PlaceSearchResult]
+
+
+@router.get("/tenants/search-places", response_model=SearchPlacesResponse)
+def search_places_endpoint(
+    query: str,
+    _: None = Depends(check_serpapi_search_rate_limit),
+) -> SearchPlacesResponse:
+    if len(query.strip()) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="query must be at least 3 characters",
+        )
+
+    try:
+        results = search_places(query)
+    except SerpApiError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    return SearchPlacesResponse(results=results)
 
 
 @router.get("/tenants/resolve-timezone", response_model=ResolveTimezoneResponse)
@@ -73,6 +104,7 @@ def create_tenant(
     tenant_repository: TenantRepository = Depends(get_tenant_repository),
 ) -> CreateTenantResponse:
     timezone_source: Literal["zip_resolved", "user_override"] | None = None
+    google_place_id = (request.google_place_id or "").strip() or None
 
     if request.place_id:
         try:
@@ -93,6 +125,29 @@ def create_tenant(
 
         display_name = (request.salon_name or place.name).strip()
         address = place.formatted_address
+    elif (
+        request.lat is not None
+        and request.lng is not None
+        and not (request.zip_code or "").strip()
+    ):
+        display_name = (request.salon_name or "").strip()
+        address = (request.address or "").strip()
+        if not display_name or not address:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "salon_name and address are required when creating a tenant "
+                    "from search coordinates"
+                ),
+            )
+
+        try:
+            timezone = resolve_timezone(request.lat, request.lng)
+        except TimezoneResolutionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
     else:
         display_name = (request.salon_name or "").strip()
         address = (request.address or "").strip()
@@ -102,7 +157,7 @@ def create_tenant(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
                     "place_id is required unless salon_name, address, "
-                    "and zip_code are provided manually"
+                    "and zip_code are provided manually, or lat/lng from search"
                 ),
             )
 
@@ -144,6 +199,7 @@ def create_tenant(
             name=display_name,
             address=address,
             timezone=timezone,
+            google_place_id=google_place_id,
         )
     except TenantCreationError as exc:
         raise HTTPException(

@@ -6,7 +6,6 @@ import os
 import uuid
 from unittest.mock import patch
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
@@ -17,6 +16,7 @@ from app.db.tenant_repository import TenantCreationError, TenantRepository
 from app.db.timezone_resolver import TimezoneResolutionError
 from app.dependencies import get_tenant_repository
 from app.main import app
+from tests.auth_helpers import make_es256_access_token
 from tests.conftest import integration
 
 client = TestClient(app)
@@ -25,25 +25,10 @@ CHICAGO_LAT = 41.8781
 CHICAGO_LNG = -87.6298
 CHICAGO_PLACE_ID = "ChIJ7cv00DwsDogRAMDACa2m4K8"
 
-_TEST_JWT_SECRET = "test-jwt-secret-for-unit-tests"
-
-
-@pytest.fixture(autouse=True)
-def _tenant_test_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SUPABASE_JWT_SECRET", _TEST_JWT_SECRET)
-
-
-def _jwt_secret() -> str:
-    return os.getenv("SUPABASE_JWT_SECRET") or _TEST_JWT_SECRET
-
 
 def _auth_headers(user_id: str | None = None) -> dict[str, str]:
     sub = user_id or str(uuid.uuid4())
-    token = jwt.encode(
-        {"sub": sub, "aud": "authenticated", "role": "authenticated"},
-        _jwt_secret(),
-        algorithm="HS256",
-    )
+    token = make_es256_access_token(sub=sub)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -187,9 +172,6 @@ def test_create_tenant_integration_default_staff(
     mock_fetch,
     supabase_client,
 ):
-    if not os.getenv("SUPABASE_JWT_SECRET"):
-        pytest.skip("SUPABASE_JWT_SECRET required")
-
     suffix = uuid.uuid4().hex[:8]
     email = f"tenant-test-{suffix}@example.com"
     created_user = supabase_client.auth.admin.create_user(
@@ -369,6 +351,58 @@ def test_create_tenant_rejects_legacy_client_timezone_field():
 
     assert response.status_code == 422
     assert fake_repo.calls == []
+
+
+SERPAPI_TENANT_PAYLOAD = {
+    "salon_name": "SerpApi Salon",
+    "address": "789 Lake St, Chicago, IL",
+    "lat": CHICAGO_LAT,
+    "lng": CHICAGO_LNG,
+    "google_place_id": "ChIJserpapi123",
+}
+
+
+@patch("app.api.tenants.fetch_place_details")
+def test_create_tenant_from_lat_lng_skips_place_details(mock_fetch):
+    fake_repo = _FakeTenantRepository()
+    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-serpapi"
+    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    try:
+        response = client.post(
+            "/tenants",
+            json=SERPAPI_TENANT_PAYLOAD,
+            headers=_auth_headers("user-serpapi"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["name"] == "SerpApi Salon"
+    assert body["address"] == "789 Lake St, Chicago, IL"
+    assert body["timezone"] == "America/Chicago"
+    assert fake_repo.calls[0]["name"] == "SerpApi Salon"
+    assert fake_repo.calls[0]["google_place_id"] == "ChIJserpapi123"
+    mock_fetch.assert_not_called()
+
+
+@patch("app.api.tenants.fetch_place_details")
+def test_create_tenant_lat_lng_requires_name_and_address(mock_fetch):
+    fake_repo = _FakeTenantRepository()
+    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-serpapi"
+    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    try:
+        response = client.post(
+            "/tenants",
+            json={"lat": CHICAGO_LAT, "lng": CHICAGO_LNG},
+            headers=_auth_headers("user-serpapi"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+    assert fake_repo.calls == []
+    mock_fetch.assert_not_called()
 
 
 @pytest.mark.integration

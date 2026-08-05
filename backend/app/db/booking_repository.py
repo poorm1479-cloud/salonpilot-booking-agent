@@ -253,31 +253,6 @@ class BookingRepository:
                 )
             slot_start_local += step
 
-        # TEMPORARY debug logging: slot search window and availability
-        zero_reason: str | None = None
-        if total_window_slots == 0:
-            zero_reason = "no_open_window"
-        elif len(candidates) == 0:
-            zero_reason = "all_slots_busy"
-        logger.warning(
-            "[DEBUG booking pipeline] find_available_slots: target_date=%s "
-            "timezone_name=%r business_open=%s business_close=%s "
-            "service_duration_minutes=%s slot_granularity_minutes=%s "
-            "existing_busy_intervals=%s total_window_slots=%s "
-            "slots_blocked_by_busy=%s available_candidates=%s zero_reason=%s",
-            target_date.isoformat(),
-            timezone_name,
-            BUSINESS_OPEN.strftime("%H:%M"),
-            BUSINESS_CLOSE.strftime("%H:%M"),
-            service_duration_minutes,
-            SLOT_GRANULARITY_MINUTES,
-            len(busy),
-            total_window_slots,
-            slots_blocked_by_busy,
-            len(candidates),
-            zero_reason,
-        )
-
         return candidates
 
     def create_booking(

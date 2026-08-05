@@ -63,15 +63,6 @@ class ActionExecutor:
         )
 
     def _dispatch(self, command_type: ActionEnum, context: SessionContext) -> Any:
-        if command_type == ActionEnum.SEARCH_SLOTS:
-            return self._booking.search_slots(context)
-        if command_type == ActionEnum.CREATE_BOOKING:
-            return self._booking.create_booking(context)
-        if command_type == ActionEnum.FIND_CANCELABLE_BOOKING:
-            return self._booking.find_cancelable_booking_for_confirmation(context)
-        if command_type == ActionEnum.CANCEL_BOOKING:
-            booking_id = context.state.pending_cancel_booking_id
-            return self._booking.cancel_booking(context, booking_id)
         if command_type == ActionEnum.TRANSFER_AGENT:
             return self._transfer.transfer_to_human(context)
         if command_type in {

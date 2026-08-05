@@ -1,5 +1,6 @@
 import logging
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -32,6 +33,19 @@ logger = logging.getLogger(__name__)
 _CONVERSATION_HISTORY_MAX_ITEMS = 8
 
 
+@dataclass(frozen=True)
+class _DecidedTurn:
+    context: SessionContext
+    merged_context: SessionContext
+    user_text: str
+    nlu_result: NluResult
+    decision: DecisionSummary
+    session_load_ms: float
+    nlu_ms: float
+    decision_ms: float
+    decide_started: float
+
+
 class ConversationOrchestrator:
     """Coordinates session load, NLU, decision, actions, state, and turn assembly."""
 
@@ -54,19 +68,99 @@ class ConversationOrchestrator:
         channel: str = "web_debug",
         background_tasks: BackgroundTasks | None = None,
     ) -> TurnResult:
-        turn_started = time.perf_counter()
+        decided = await self._prepare_decided_turn(session_id, user_text, channel)
+        return await self._execute_decided_turn(
+            decided,
+            channel,
+            background_tasks=background_tasks,
+        )
+
+    async def decide_turn(
+        self,
+        session_id: str,
+        user_text: str,
+        channel: str,
+    ) -> DecisionSummary:
+        decided = await self.prepare_decided_turn(session_id, user_text, channel)
+        return decided.decision
+
+    async def prepare_decided_turn(
+        self,
+        session_id: str,
+        user_text: str,
+        channel: str,
+    ) -> _DecidedTurn:
+        return await self._prepare_decided_turn(session_id, user_text, channel)
+
+    async def execute_decided_turn(
+        self,
+        session_id: str,
+        decision: DecisionSummary,
+        channel: str,
+        background_tasks: BackgroundTasks | None = None,
+        *,
+        user_text: str | None = None,
+        nlu_result: NluResult | None = None,
+        merged_context: SessionContext | None = None,
+        session_load_ms: float = 0.0,
+        nlu_ms: float = 0.0,
+        decision_ms: float = 0.0,
+        decide_started: float | None = None,
+    ) -> TurnResult:
+        if (
+            user_text is not None
+            and nlu_result is not None
+            and merged_context is not None
+        ):
+            context = self._load_context(session_id)
+            decided = _DecidedTurn(
+                context=context,
+                merged_context=merged_context,
+                user_text=user_text,
+                nlu_result=nlu_result,
+                decision=decision,
+                session_load_ms=session_load_ms,
+                nlu_ms=nlu_ms,
+                decision_ms=decision_ms,
+                decide_started=decide_started or time.perf_counter(),
+            )
+        else:
+            if user_text is None:
+                raise ValueError(
+                    "execute_decided_turn requires pending turn context "
+                    "(user_text, nlu_result, merged_context)",
+                )
+            decided = await self._prepare_decided_turn(session_id, user_text, channel)
+            decided = _DecidedTurn(
+                context=decided.context,
+                merged_context=decided.merged_context,
+                user_text=decided.user_text,
+                nlu_result=decided.nlu_result,
+                decision=decision,
+                session_load_ms=decided.session_load_ms,
+                nlu_ms=decided.nlu_ms,
+                decision_ms=decided.decision_ms,
+                decide_started=decided.decide_started,
+            )
+
+        return await self._execute_decided_turn(
+            decided,
+            channel,
+            background_tasks=background_tasks,
+        )
+
+    async def _prepare_decided_turn(
+        self,
+        session_id: str,
+        user_text: str,
+        channel: str,
+    ) -> _DecidedTurn:
+        del channel
+        decide_started = time.perf_counter()
 
         step_start = time.perf_counter()
         context = self._load_context(session_id)
         session_load_ms = self._elapsed_ms(step_start)
-
-        stage_before = context.state.stage
-        turn_index = context.turn_index
-
-        user_input = UserInput(
-            raw_text=user_text,
-            channel=self._parse_channel(channel),
-        )
 
         step_start = time.perf_counter()
         nlu_result = await self._nlu_extractor.extract(user_text, context)
@@ -85,6 +179,39 @@ class ConversationOrchestrator:
             merged_context,
             decision,
         )
+
+        return _DecidedTurn(
+            context=context,
+            merged_context=merged_context,
+            user_text=user_text,
+            nlu_result=nlu_result,
+            decision=decision,
+            session_load_ms=session_load_ms,
+            nlu_ms=nlu_ms,
+            decision_ms=decision_ms,
+            decide_started=decide_started,
+        )
+
+    async def _execute_decided_turn(
+        self,
+        decided: _DecidedTurn,
+        channel: str,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> TurnResult:
+        context = decided.context
+        merged_context = decided.merged_context
+        decision = decided.decision
+        nlu_result = decided.nlu_result
+        user_text = decided.user_text
+
+        stage_before = context.state.stage
+        turn_index = context.turn_index
+
+        user_input = UserInput(
+            raw_text=user_text,
+            channel=self._parse_channel(channel),
+        )
+
         action_result = None
         action_ms = 0.0
         if decision.action_command is not None:
@@ -111,30 +238,32 @@ class ConversationOrchestrator:
         new_state = self._append_conversation_history(new_state, user_text, text)
 
         if background_tasks is not None:
-            background_tasks.add_task(self._persist_turn_safe, session_id, new_state)
+            background_tasks.add_task(
+                self._persist_turn_safe,
+                context.session_id,
+                new_state,
+            )
             persist_ms = 0.0
             persist_deferred = True
         else:
             step_start = time.perf_counter()
-            self._persist_turn_safe(session_id, new_state)
+            self._persist_turn_safe(context.session_id, new_state)
             persist_ms = self._elapsed_ms(step_start)
             persist_deferred = False
 
-        # TODO: wire messages table for turn audit logging (user/assistant rows per turn).
-
         message = AssistantMessage(role="assistant", text=text)
         turn_meta = self._create_turn_meta(
-            session_id=session_id,
+            session_id=context.session_id,
             turn_index=turn_index,
             stage_before=stage_before,
             stage_after=stage_after,
         )
 
-        total_ms = self._elapsed_ms(turn_started)
+        total_ms = self._elapsed_ms(decided.decide_started)
         performance = PerformanceMetrics(
             total_ms=total_ms,
-            session_load_ms=session_load_ms,
-            nlu_ms=nlu_ms,
+            session_load_ms=decided.session_load_ms,
+            nlu_ms=decided.nlu_ms,
             nlu_groq_ms=(
                 nlu_result.provider_timing_ms
                 if nlu_result.provider_used == "groq"
@@ -142,7 +271,7 @@ class ConversationOrchestrator:
             ),
             nlu_provider_used=nlu_result.provider_used,
             nlu_provider_timing_ms=nlu_result.provider_timing_ms,
-            decision_ms=decision_ms,
+            decision_ms=decided.decision_ms,
             action_ms=action_ms,
             state_update_ms=state_update_ms,
             persist_ms=persist_ms,
@@ -194,6 +323,9 @@ class ConversationOrchestrator:
         merged_state: StateSnapshot,
         decision: DecisionSummary,
     ) -> StateSnapshot:
+        if decision.next_state is not None:
+            return decision.next_state.model_copy(deep=True)
+
         state = merged_state.model_copy(deep=True)
         if decision.clear_offered_slots:
             state = clear_offered_slot_selection(state)

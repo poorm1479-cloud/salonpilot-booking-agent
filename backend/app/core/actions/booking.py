@@ -406,54 +406,22 @@ class BookingAction:
     def _validate_time_window(booking: BookingState) -> None:
         raw = booking.time
         if raw is None:
-            # TEMPORARY debug logging
-            logger.warning(
-                "[DEBUG booking pipeline] _validate_time_window: raw_time=None skipped"
-            )
             return
         stripped = raw.strip()
         try:
             parsed = datetime.strptime(stripped, "%H:%M").time()
         except ValueError as exc:
-            # TEMPORARY debug logging
-            logger.warning(
-                "[DEBUG booking pipeline] _validate_time_window: raw=%r stripped=%r "
-                "result=FAIL reason=parse_error error=%s",
-                raw,
-                stripped,
-                exc,
-            )
             raise ActionExecutionError(
                 "Invalid time format",
                 error_code=ActionErrorCode.VALIDATION_FAILED,
                 invalid_field="time",
             ) from exc
         if parsed.hour < OPEN_HOUR or parsed.hour >= CLOSE_HOUR:
-            # TEMPORARY debug logging
-            logger.warning(
-                "[DEBUG booking pipeline] _validate_time_window: raw=%r stripped=%r "
-                "parsed_hour=%s result=FAIL reason=outside_business_hours "
-                "(allowed hour %s-%s inclusive)",
-                raw,
-                stripped,
-                parsed.hour,
-                OPEN_HOUR,
-                CLOSE_HOUR - 1,
-            )
             raise ActionExecutionError(
                 "Outside business hours",
                 error_code=ActionErrorCode.VALIDATION_FAILED,
                 invalid_field="time",
             )
-        # TEMPORARY debug logging
-        logger.warning(
-            "[DEBUG booking pipeline] _validate_time_window: raw=%r stripped=%r "
-            "parsed_hour=%s parsed_time=%s result=PASS",
-            raw,
-            stripped,
-            parsed.hour,
-            parsed.strftime("%H:%M"),
-        )
 
     @staticmethod
     def _has_value(value: str | None) -> bool:

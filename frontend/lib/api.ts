@@ -46,12 +46,16 @@ function formatApiDetail(detail: unknown): string {
 
 export async function createSession(
   tenantId: string,
+  accessToken: string,
 ): Promise<CreateSessionResponse> {
   let response: Response;
   try {
     response = await fetch(CREATE_SESSION_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
       body: JSON.stringify({ tenant_id: tenantId }),
     });
   } catch {
@@ -78,12 +82,16 @@ export async function createSession(
 
 export async function sendDebugTurn(
   input: SendDebugTurnInput,
+  accessToken: string,
 ): Promise<TurnResult> {
   let response: Response;
   try {
     response = await fetch(DEBUG_TURN_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
       body: JSON.stringify({
         session_id: input.session_id,
         text: input.text,

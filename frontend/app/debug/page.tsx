@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
 
 import { ActionViewer } from "@/components/ActionViewer";
 import {
@@ -12,6 +14,7 @@ import { IntentViewer } from "@/components/IntentViewer";
 import { PerformanceViewer } from "@/components/PerformanceViewer";
 import { StateViewer } from "@/components/StateViewer";
 import { createSession, DebugApiError, sendDebugTurn } from "@/lib/api";
+import { getSupabase } from "@/lib/supabase";
 import {
   clearStoredTenantId,
   getStoredTenantId,
@@ -20,10 +23,17 @@ import {
 import type { TurnResult } from "@shared/turn";
 
 export default function DebugPage() {
+  const supabase = getSupabase();
+
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
   const [tenantId, setTenantId] = useState<string | null>(() =>
     getStoredTenantId(),
   );
-  const [tenantInput, setTenantInput] = useState("");
+  const [tenantInput, setTenantInput] = useState(
+    () => getStoredTenantId() ?? "",
+  );
   const [showTenantForm, setShowTenantForm] = useState(
     () => !getStoredTenantId(),
   );
@@ -38,28 +48,58 @@ export default function DebugPage() {
   const [isSending, setIsSending] = useState(false);
   const [isBootstrapping, setIsBootstrapping] = useState(false);
 
-  const bootstrapSession = useCallback(async (activeTenantId: string) => {
-    setIsBootstrapping(true);
-    setErrorMessage(null);
-    try {
-      const created = await createSession(activeTenantId);
-      setSessionId(created.session_id);
-    } catch (error) {
-      const message =
-        error instanceof DebugApiError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : "Unexpected error";
-      setErrorMessage(message);
-      setSessionId(null);
-    } finally {
-      setIsBootstrapping(false);
-    }
-  }, []);
+  const accessToken = session?.access_token ?? null;
+  const isAuthenticated = Boolean(accessToken);
 
   useEffect(() => {
-    if (!tenantId) {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+    void supabase.auth.getSession().then(({ data }) => {
+      setSession((prev) =>
+        prev?.access_token === data.session?.access_token ? prev : data.session,
+      );
+      setAuthReady(true);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+      setSession((prev) =>
+        prev?.access_token === next?.access_token ? prev : next,
+      );
+    });
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  const bootstrapSession = useCallback(
+    async (activeTenantId: string, token: string) => {
+      setIsBootstrapping(true);
+      setErrorMessage(null);
+      try {
+        const created = await createSession(activeTenantId, token);
+        setSessionId(created.session_id);
+      } catch (error) {
+        const message =
+          error instanceof DebugApiError
+            ? error.message
+            : error instanceof Error
+              ? error.message
+              : "Unexpected error";
+        setErrorMessage(message);
+        setSessionId(null);
+      } finally {
+        setIsBootstrapping(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!tenantId || !accessToken) {
+      if (!tenantId) {
+        setSessionId(null);
+      }
       return;
     }
     let cancelled = false;
@@ -68,7 +108,7 @@ export default function DebugPage() {
       setIsBootstrapping(true);
       setErrorMessage(null);
       try {
-        const created = await createSession(tenantId);
+        const created = await createSession(tenantId, accessToken);
         if (!cancelled) {
           setSessionId(created.session_id);
         }
@@ -94,7 +134,7 @@ export default function DebugPage() {
     return () => {
       cancelled = true;
     };
-  }, [tenantId]);
+  }, [tenantId, accessToken]);
 
   function handleApplyTenant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -136,15 +176,22 @@ export default function DebugPage() {
       setErrorMessage("Session is not ready yet.");
       return;
     }
+    if (!accessToken) {
+      setErrorMessage("Sign in required.");
+      return;
+    }
 
     setIsSending(true);
     setErrorMessage(null);
 
     try {
-      const result = await sendDebugTurn({
-        session_id: sessionId,
-        text: trimmed,
-      });
+      const result = await sendDebugTurn(
+        {
+          session_id: sessionId,
+          text: trimmed,
+        },
+        accessToken,
+      );
       setLatestTurn(result);
       setConversationHistory((prev) => [
         ...prev,
@@ -172,14 +219,53 @@ export default function DebugPage() {
       setErrorMessage("Set a tenant_id before starting a session.");
       return;
     }
+    if (!accessToken) {
+      setErrorMessage("Sign in required.");
+      return;
+    }
     setLatestTurn(null);
     setConversationHistory([]);
     setInputText("");
     setErrorMessage(null);
-    await bootstrapSession(tenantId);
+    await bootstrapSession(tenantId, accessToken);
   }
 
   const tenantFormVisible = showTenantForm || !tenantId;
+  const debugDisabled = !authReady || !isAuthenticated;
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-full flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100">
+        <header className="border-b border-neutral-400 bg-white px-4 py-3 dark:border-neutral-600 dark:bg-neutral-950">
+          <h1 className="text-lg font-semibold">Salon AI — Debug Console</h1>
+        </header>
+        <p className="px-4 py-6 text-sm text-neutral-600 dark:text-neutral-400">
+          Checking sign-in status…
+        </p>
+      </div>
+    );
+  }
+
+  if (!supabase || !isAuthenticated) {
+    return (
+      <div className="flex min-h-full flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100">
+        <header className="border-b border-neutral-400 bg-white px-4 py-3 dark:border-neutral-600 dark:bg-neutral-950">
+          <h1 className="text-lg font-semibold">Salon AI — Debug Console</h1>
+        </header>
+        <div className="px-4 py-6">
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">
+            Please sign in on the /signup page to use the debug console.
+          </p>
+          <Link
+            className="mt-4 inline-block rounded border border-neutral-500 bg-neutral-800 px-4 py-2 text-sm font-medium text-white"
+            href="/signup"
+          >
+            Go to signup
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-full flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100">
@@ -187,6 +273,9 @@ export default function DebugPage() {
         <h1 className="text-lg font-semibold">Salon AI — Debug Console</h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
           POST /debug/turn · developer inspection only
+        </p>
+        <p className="mt-1 font-mono text-xs">
+          Signed in as {session?.user.email}
         </p>
       </header>
 
@@ -201,6 +290,7 @@ export default function DebugPage() {
                 tenant_id
                 <input
                   className="rounded border border-neutral-400 bg-neutral-50 px-3 py-2 font-mono text-sm normal-case text-neutral-900 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100"
+                  disabled={debugDisabled}
                   onChange={(event) => setTenantInput(event.target.value)}
                   placeholder="Paste tenant UUID…"
                   type="text"
@@ -208,7 +298,8 @@ export default function DebugPage() {
                 />
               </label>
               <button
-                className="rounded border border-neutral-500 bg-neutral-800 px-4 py-2 text-sm font-medium text-white"
+                className="rounded border border-neutral-500 bg-neutral-800 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                disabled={debugDisabled}
                 type="submit"
               >
                 Use tenant
@@ -222,6 +313,7 @@ export default function DebugPage() {
               </span>
               <button
                 className="rounded border border-neutral-400 px-3 py-1.5 text-xs normal-case dark:border-neutral-600"
+                disabled={debugDisabled}
                 onClick={handleSwitchTenant}
                 type="button"
               >
@@ -239,7 +331,7 @@ export default function DebugPage() {
             User message
             <input
               className="rounded border border-neutral-400 bg-neutral-50 px-3 py-2 font-mono text-sm normal-case text-neutral-900 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100"
-              disabled={isSending || isBootstrapping || !sessionId}
+              disabled={debugDisabled || isSending || isBootstrapping || !sessionId}
               onChange={(event) => setInputText(event.target.value)}
               placeholder="Type a test utterance…"
               type="text"
@@ -248,14 +340,14 @@ export default function DebugPage() {
           </label>
           <button
             className="rounded border border-neutral-500 bg-neutral-800 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:border-neutral-400"
-            disabled={isSending || isBootstrapping || !sessionId}
+            disabled={debugDisabled || isSending || isBootstrapping || !sessionId}
             type="submit"
           >
             {isSending ? "Sending…" : "Send turn"}
           </button>
           <button
             className="rounded border border-neutral-400 px-4 py-2 text-sm dark:border-neutral-600"
-            disabled={isSending || isBootstrapping || !tenantId}
+            disabled={debugDisabled || isSending || isBootstrapping || !tenantId}
             onClick={() => void handleNewSession()}
             type="button"
           >

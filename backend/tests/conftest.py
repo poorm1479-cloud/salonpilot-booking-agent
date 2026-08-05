@@ -12,7 +12,14 @@ from dotenv import load_dotenv
 from postgrest.exceptions import APIError
 from supabase import Client
 
+from tests.auth_helpers import install_jwks_mock
+
 load_dotenv()
+
+
+@pytest.fixture(autouse=True)
+def _mock_supabase_jwks(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_jwks_mock(monkeypatch)
 
 _has_supabase_env = bool(
     os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_ROLE_KEY")

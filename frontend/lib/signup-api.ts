@@ -9,6 +9,14 @@ export type CreateTenantResponse = {
   timezone_source?: "zip_resolved" | "user_override" | null;
 };
 
+export type PlaceSearchResult = {
+  name: string;
+  formatted_address: string;
+  lat: number;
+  lng: number;
+  google_place_id?: string | null;
+};
+
 export type CreateTenantInput = {
   accessToken: string;
   placeId?: string | null;
@@ -16,6 +24,9 @@ export type CreateTenantInput = {
   address?: string | null;
   zipCode?: string | null;
   confirmedTimezone?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  googlePlaceId?: string | null;
 };
 
 export class SignupApiError extends Error {
@@ -61,6 +72,31 @@ async function parseErrorResponse(response: Response): Promise<string> {
   return message;
 }
 
+export async function searchPlaces(
+  query: string,
+  signal?: AbortSignal,
+): Promise<PlaceSearchResult[]> {
+  const params = new URLSearchParams({ query: query.trim() });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/tenants/search-places?${params}`, {
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    throw new SignupApiError(
+      "Network error: could not reach the backend at http://127.0.0.1:8000",
+    );
+  }
+  if (!response.ok) {
+    throw new SignupApiError(await parseErrorResponse(response), response.status);
+  }
+  const body = (await response.json()) as { results: PlaceSearchResult[] };
+  return body.results;
+}
+
 export async function resolveTimezoneFromZip(
   zipCode: string,
   country = "US",
@@ -103,7 +139,7 @@ export async function fetchIanaTimezones(): Promise<string[]> {
 export async function createTenant(
   input: CreateTenantInput,
 ): Promise<CreateTenantResponse> {
-  const body: Record<string, string> = {};
+  const body: Record<string, string | number> = {};
   if (input.placeId) {
     body.place_id = input.placeId;
   }
@@ -118,6 +154,15 @@ export async function createTenant(
   }
   if (input.confirmedTimezone?.trim()) {
     body.confirmed_timezone = input.confirmedTimezone.trim();
+  }
+  if (input.lat != null) {
+    body.lat = input.lat;
+  }
+  if (input.lng != null) {
+    body.lng = input.lng;
+  }
+  if (input.googlePlaceId?.trim()) {
+    body.google_place_id = input.googlePlaceId.trim();
   }
 
   let response: Response;

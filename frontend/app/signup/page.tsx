@@ -1,66 +1,43 @@
 "use client";
 
-import Script from "next/script";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { createClient, type Session } from "@supabase/supabase-js";
+import Link from "next/link";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
 
+import { getSupabase } from "@/lib/supabase";
 import {
   createTenant,
   fetchIanaTimezones,
   resolveTimezoneFromZip,
+  searchPlaces,
   SignupApiError,
+  type PlaceSearchResult,
 } from "@/lib/signup-api";
 
 import { TENANT_STORAGE_KEY } from "@/lib/tenant-storage";
 
-type PlacesAutocomplete = {
-  addListener: (event: string, handler: () => void) => void;
-  getPlace: () => {
-    place_id?: string;
-    name?: string;
-    formatted_address?: string;
-  };
-};
-
-type GoogleMapsWindow = Window & {
-  google?: {
-    maps: {
-      places: {
-        Autocomplete: new (
-          input: HTMLInputElement,
-          opts?: { types?: string[]; sessionToken?: unknown },
-        ) => PlacesAutocomplete;
-        AutocompleteSessionToken: new () => unknown;
-      };
-    };
-  };
-};
-
-function getSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return null;
-  }
-  return createClient(url, anonKey);
-}
-
 export default function SignupPage() {
   const supabase = getSupabase();
-  const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
 
-  const inputRef = useRef<HTMLInputElement>(null);
-  const autocompleteRef = useRef<PlacesAutocomplete | null>(null);
-  const sessionTokenRef = useRef<unknown>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  const [mapsReady, setMapsReady] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
-  const [placeId, setPlaceId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<PlaceSearchResult[]>([]);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [showSearchResults, setShowSearchResults] = useState(false);
+  const [selectedFromSearch, setSelectedFromSearch] = useState(false);
+
+  const [lat, setLat] = useState<number | null>(null);
+  const [lng, setLng] = useState<number | null>(null);
+  const [googlePlaceId, setGooglePlaceId] = useState<string | null>(null);
   const [salonName, setSalonName] = useState("");
   const [address, setAddress] = useState("");
   const [zipCode, setZipCode] = useState("");
@@ -73,7 +50,7 @@ export default function SignupPage() {
   const [timezoneResolveError, setTimezoneResolveError] = useState<string | null>(
     null,
   );
-  const [placesTimezonePreview, setPlacesTimezonePreview] = useState("");
+  const [searchTimezonePreview, setSearchTimezonePreview] = useState("");
   const [manualMode, setManualMode] = useState(false);
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -84,15 +61,19 @@ export default function SignupPage() {
       return;
     }
     void supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+      setSession((prev) =>
+        prev?.access_token === data.session?.access_token ? prev : data.session,
+      );
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
-      setSession(next);
+      setSession((prev) =>
+        prev?.access_token === next?.access_token ? prev : next,
+      );
     });
     return () => {
       sub.subscription.unsubscribe();
     };
-  }, [supabase]);
+  }, []);
 
   useEffect(() => {
     if (!manualMode || ianaTimezones.length > 0) {
@@ -107,37 +88,98 @@ export default function SignupPage() {
       });
   }, [manualMode, ianaTimezones.length]);
 
-  const bindAutocomplete = useCallback(() => {
-    const g = (window as GoogleMapsWindow).google;
-    const input = inputRef.current;
-    if (!g?.maps?.places || !input || autocompleteRef.current) {
+  useEffect(() => {
+    if (manualMode) {
       return;
     }
 
-    sessionTokenRef.current = new g.maps.places.AutocompleteSessionToken();
-    autocompleteRef.current = new g.maps.places.Autocomplete(input, {
-      types: ["establishment"],
-      sessionToken: sessionTokenRef.current,
-    });
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 3) {
+      setSearchResults([]);
+      setSearchError(null);
+      setSearchBusy(false);
+      return;
+    }
 
-    autocompleteRef.current.addListener("place_changed", () => {
-      const place = autocompleteRef.current?.getPlace();
-      if (!place?.place_id) {
-        return;
-      }
-      setPlaceId(place.place_id);
-      setSalonName(place.name ?? "");
-      setAddress(place.formatted_address ?? "");
-      setManualMode(false);
-      sessionTokenRef.current = null;
-    });
-  }, []);
+    if (selectedFromSearch) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+
+      setSearchBusy(true);
+      setSearchError(null);
+
+      void searchPlaces(trimmed, controller.signal)
+        .then((results) => {
+          if (controller.signal.aborted) {
+            return;
+          }
+          setSearchResults(results);
+          setShowSearchResults(true);
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") {
+            return;
+          }
+          setSearchResults([]);
+          setSearchError(
+            err instanceof SignupApiError ? err.message : "Search failed",
+          );
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setSearchBusy(false);
+          }
+        });
+    }, 1400);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, manualMode, selectedFromSearch]);
 
   useEffect(() => {
-    if (mapsReady) {
-      bindAutocomplete();
+    function handleClickOutside(event: MouseEvent) {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setShowSearchResults(false);
+      }
     }
-  }, [mapsReady, bindAutocomplete]);
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  function selectSearchResult(result: PlaceSearchResult) {
+    setSelectedFromSearch(true);
+    setSearchQuery(result.name);
+    setSalonName(result.name);
+    setAddress(result.formatted_address);
+    setLat(result.lat);
+    setLng(result.lng);
+    setGooglePlaceId(result.google_place_id ?? null);
+    setSearchResults([]);
+    setShowSearchResults(false);
+    setSearchError(null);
+  }
+
+  function resetSearchSelection() {
+    setSelectedFromSearch(false);
+    setLat(null);
+    setLng(null);
+    setGooglePlaceId(null);
+    setSalonName("");
+    setAddress("");
+    setSearchTimezonePreview("");
+  }
 
   async function resolveZipTimezone(zip: string) {
     const trimmed = zip.trim();
@@ -196,8 +238,8 @@ export default function SignupPage() {
       return;
     }
 
-    if (!manualMode && !placeId) {
-      setSubmitError("Pick a salon from the autocomplete list.");
+    if (!manualMode && (lat == null || lng == null)) {
+      setSubmitError("Pick a salon from the search results.");
       return;
     }
 
@@ -226,19 +268,28 @@ export default function SignupPage() {
         }
       }
 
+      console.log("[create-tenant] access_token exists:", !!session?.access_token);
+      console.log(
+        "[create-tenant] access_token prefix:",
+        session?.access_token?.slice(0, 20),
+      );
+      console.log("[create-tenant] token length:", session?.access_token?.length);
+
       const result = await createTenant({
         accessToken: token,
-        placeId: manualMode ? null : placeId,
         salonName: salonName,
-        address: manualMode ? address : undefined,
+        address: manualMode ? address : address,
         zipCode: manualMode ? zipCode : undefined,
         confirmedTimezone: manualMode ? confirmedTimezone : undefined,
+        lat: manualMode ? undefined : lat ?? undefined,
+        lng: manualMode ? undefined : lng ?? undefined,
+        googlePlaceId: manualMode ? undefined : googlePlaceId ?? undefined,
       });
       setCreatedTenantId(result.tenant_id);
       if (manualMode) {
         setSelectedTimezone(result.timezone);
       } else {
-        setPlacesTimezonePreview(result.timezone);
+        setSearchTimezonePreview(result.timezone);
       }
       if (typeof window !== "undefined") {
         window.localStorage.setItem(TENANT_STORAGE_KEY, result.tenant_id);
@@ -254,17 +305,9 @@ export default function SignupPage() {
 
   return (
     <div className="mx-auto max-w-lg px-4 py-8">
-      {mapsKey ? (
-        <Script
-          src={`https://maps.googleapis.com/maps/api/js?key=${mapsKey}&libraries=places`}
-          strategy="afterInteractive"
-          onLoad={() => setMapsReady(true)}
-        />
-      ) : null}
-
       <h1 className="text-xl font-semibold">Salon signup</h1>
       <p className="mt-1 text-sm text-neutral-600">
-        Find your salon with Google Places, then create your tenant on the backend.
+        Search for your salon, then create your tenant on the backend.
       </p>
 
       <section className="mt-6 space-y-3 rounded border border-neutral-300 p-4">
@@ -308,25 +351,60 @@ export default function SignupPage() {
 
       <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
         {!manualMode ? (
-          <label className="flex flex-col gap-1 text-sm">
-            Salon search
-            <input
-              ref={inputRef}
-              className="rounded border px-3 py-2"
-              disabled={!mapsKey}
-              placeholder={
-                mapsKey ? "Start typing your salon name…" : "Set NEXT_PUBLIC_GOOGLE_MAPS_API_KEY"
-              }
-              type="text"
-            />
-          </label>
+          <div ref={searchContainerRef} className="relative">
+            <label className="flex flex-col gap-1 text-sm">
+              Salon search
+              <input
+                className="rounded border px-3 py-2"
+                onChange={(e) => {
+                  resetSearchSelection();
+                  setSearchQuery(e.target.value);
+                }}
+                placeholder="Start typing your salon name…"
+                type="text"
+                value={searchQuery}
+              />
+            </label>
+            {searchBusy ? (
+              <p className="mt-1 text-xs text-neutral-500">Searching…</p>
+            ) : null}
+            {searchError ? (
+              <p className="mt-1 text-xs text-red-700">{searchError}</p>
+            ) : null}
+            {showSearchResults && searchResults.length > 0 ? (
+              <ul className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded border border-neutral-300 bg-white shadow-md">
+                {searchResults.map((result) => (
+                  <li key={`${result.name}-${result.formatted_address}`}>
+                    <button
+                      className="w-full px-3 py-2 text-left text-sm hover:bg-neutral-100"
+                      onClick={() => selectSearchResult(result)}
+                      type="button"
+                    >
+                      <span className="block font-medium">{result.name}</span>
+                      <span className="block text-xs text-neutral-600">
+                        {result.formatted_address}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {showSearchResults &&
+            !searchBusy &&
+            searchQuery.trim().length >= 3 &&
+            searchResults.length === 0 &&
+            !searchError ? (
+              <p className="mt-1 text-xs text-neutral-500">No results found.</p>
+            ) : null}
+          </div>
         ) : null}
 
         <button
           className="text-sm text-neutral-700 underline"
           onClick={() => {
             setManualMode((v) => !v);
-            setPlaceId(null);
+            resetSearchSelection();
+            setSearchQuery("");
             setZipCode("");
             setAutoResolvedTimezone(null);
             setSelectedTimezone("");
@@ -334,7 +412,7 @@ export default function SignupPage() {
           }}
           type="button"
         >
-          {manualMode ? "Back to Places search" : "This isn&apos;t right — enter manually"}
+          {manualMode ? "Back to salon search" : "This isn&apos;t right — enter manually"}
         </button>
 
         <label className="flex flex-col gap-1 text-sm">
@@ -414,10 +492,17 @@ export default function SignupPage() {
             </p>
             <p className="mt-1">
               <span className="text-neutral-500">Timezone: </span>
-              {placesTimezonePreview || "Resolved after submit"}
+              {searchTimezonePreview || "Resolved after submit"}
             </p>
-            {placeId ? (
-              <p className="mt-1 font-mono text-xs text-neutral-500">place_id: {placeId}</p>
+            {lat != null && lng != null ? (
+              <p className="mt-1 font-mono text-xs text-neutral-500">
+                {lat.toFixed(5)}, {lng.toFixed(5)}
+              </p>
+            ) : null}
+            {googlePlaceId ? (
+              <p className="mt-1 font-mono text-xs text-neutral-500">
+                place_id: {googlePlaceId}
+              </p>
             ) : null}
           </div>
         )}
@@ -439,8 +524,10 @@ export default function SignupPage() {
         {createdTenantId ? (
           <p className="rounded border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">
             Created tenant <span className="font-mono">{createdTenantId}</span>. Stored in
-            localStorage key <span className="font-mono">{TENANT_STORAGE_KEY}</span> (no global
-            auth/tenant provider yet — wire sessions to this id in a follow-up).
+            localStorage key <span className="font-mono">{TENANT_STORAGE_KEY}</span>.{" "}
+            <Link className="font-medium underline" href="/debug">
+              Go to debug console
+            </Link>
           </p>
         ) : null}
       </form>

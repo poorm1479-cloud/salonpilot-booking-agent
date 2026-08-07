@@ -35,7 +35,6 @@ python -m venv venv
 # Windows: venv\Scripts\activate
 # macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
-pip install fastapi uvicorn python-dotenv pydantic
 ```
 
 Copy environment template and fill in values:
@@ -98,9 +97,12 @@ Point `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env` at your l
 From `backend/` with the virtualenv active:
 
 ```bash
-pip install pytest pytest-asyncio httpx
+pip install -r requirements.txt -r requirements-dev.txt
 pytest
 ```
+
+Integration tests marked `@integration` are skipped unless `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` are set (CI intentionally omits them).
 
 ## Security notes
 

@@ -26,7 +26,7 @@ export default function DebugPage() {
   const supabase = getSupabase();
 
   const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(() => !supabase);
 
   const [tenantId, setTenantId] = useState<string | null>(() =>
     getStoredTenantId(),
@@ -39,6 +39,13 @@ export default function DebugPage() {
   );
 
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionTenantId, setSessionTenantId] = useState(tenantId);
+  if (tenantId !== sessionTenantId) {
+    setSessionTenantId(tenantId);
+    if (!tenantId) {
+      setSessionId(null);
+    }
+  }
   const [inputText, setInputText] = useState("");
   const [latestTurn, setLatestTurn] = useState<TurnResult | null>(null);
   const [conversationHistory, setConversationHistory] = useState<
@@ -53,7 +60,6 @@ export default function DebugPage() {
 
   useEffect(() => {
     if (!supabase) {
-      setAuthReady(true);
       return;
     }
     void supabase.auth.getSession().then(({ data }) => {
@@ -70,7 +76,7 @@ export default function DebugPage() {
     return () => {
       sub.subscription.unsubscribe();
     };
-  }, []);
+  }, [supabase]);
 
   const bootstrapSession = useCallback(
     async (activeTenantId: string, token: string) => {
@@ -97,18 +103,17 @@ export default function DebugPage() {
 
   useEffect(() => {
     if (!tenantId || !accessToken) {
-      if (!tenantId) {
-        setSessionId(null);
-      }
       return;
     }
+    const activeTenantId = tenantId;
+    const token = accessToken;
     let cancelled = false;
 
     async function run() {
       setIsBootstrapping(true);
       setErrorMessage(null);
       try {
-        const created = await createSession(tenantId, accessToken);
+        const created = await createSession(activeTenantId, token);
         if (!cancelled) {
           setSessionId(created.session_id);
         }

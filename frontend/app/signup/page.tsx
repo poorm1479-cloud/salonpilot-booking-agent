@@ -73,7 +73,7 @@ export default function SignupPage() {
     return () => {
       sub.subscription.unsubscribe();
     };
-  }, []);
+  }, [supabase]);
 
   useEffect(() => {
     if (!manualMode || ianaTimezones.length > 0) {
@@ -95,10 +95,14 @@ export default function SignupPage() {
 
     const trimmed = searchQuery.trim();
     if (trimmed.length < 3) {
-      setSearchResults([]);
-      setSearchError(null);
-      setSearchBusy(false);
-      return;
+      const clearTimer = window.setTimeout(() => {
+        setSearchResults([]);
+        setSearchError(null);
+        setSearchBusy(false);
+      }, 0);
+      return () => {
+        window.clearTimeout(clearTimer);
+      };
     }
 
     if (selectedFromSearch) {

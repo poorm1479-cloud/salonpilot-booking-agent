@@ -2,18 +2,21 @@
 
 from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
+    ambiguous_services_from_action_result,
     has_service,
     is_awaiting_cancel_confirmation,
     is_awaiting_cancel_name_confirmation,
     is_awaiting_cancel_phone_confirmation,
     is_awaiting_cancel_selection,
     is_awaiting_phone_confirmation,
+    is_awaiting_service_selection,
     is_awaiting_slot_selection,
     offered_slots_from_action_result,
 )
 from app.core.decision_engine.policy.booking_flow import BookingFlow
 from app.core.decision_engine.policy.cancel_flow import CancelFlow
 from app.core.decision_engine.policy.phone_confirmation import PhoneConfirmationFlow
+from app.core.decision_engine.policy.service_selection import ServiceSelectionFlow
 from app.core.decision_engine.policy.shared import STAGE_FOR_FIELD, PolicyShared
 from app.core.decision_engine.policy.slot_selection import SlotSelectionFlow
 from app.core.decision_engine.rules import ConversationRule
@@ -33,6 +36,11 @@ class DecisionPolicy:
         self._cancel_flow = CancelFlow(self._shared, self._phone_flow)
         self._booking_flow = BookingFlow(self._shared, self._phone_flow)
         self._slot_flow = SlotSelectionFlow(
+            self._shared,
+            self._cancel_flow,
+            self._booking_flow,
+        )
+        self._service_flow = ServiceSelectionFlow(
             self._shared,
             self._cancel_flow,
             self._booking_flow,
@@ -80,6 +88,14 @@ class DecisionPolicy:
 
         if is_awaiting_phone_confirmation(context.state, merged_state):
             return self._phone_flow.decide_while_awaiting_phone_confirmation(
+                context,
+                nlu_result,
+                merged_state,
+                user_text=user_text,
+            )
+
+        if is_awaiting_service_selection(merged_state):
+            return self._service_flow.decide_while_awaiting_service_selection(
                 context,
                 nlu_result,
                 merged_state,
@@ -198,6 +214,21 @@ class DecisionPolicy:
                 action_result,
             )
 
+        ambiguous = ambiguous_services_from_action_result(action_result.result_summary)
+        if ambiguous is not None and action_result.command_type in (
+            ActionEnum.SEARCH_SLOTS,
+            ActionEnum.LOOKUP_SERVICE_PRICE,
+        ):
+            return DecisionSummary(
+                decision_type=DecisionType.ASK_MORE_INFO,
+                reason="Ambiguous service; offering catalog matches",
+                had_action=True,
+                action_command=action_command,
+                response_prompt=messages.offer_services_prompt(ambiguous),
+                next_stage=StageEnum.OFFERING_SERVICES,
+                offered_services=ambiguous,
+            )
+
         if action_result.command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
             result = action_result.result_summary or {}
             service_name = str(result.get("service") or "That service")
@@ -212,7 +243,27 @@ class DecisionPolicy:
                     price_text,
                 ),
                 next_stage=self._shared.resolve_stage(context.state, action_result),
+                clear_offered_services=True,
             )
+
+        if action_result.command_type == ActionEnum.CREATE_BOOKING:
+            result = action_result.result_summary or {}
+            text = messages.booking_created_prompt(
+                str(result.get("service") or "your appointment"),
+                str(result.get("price_text") or ""),
+                str(result.get("date") or ""),
+                str(result.get("time") or ""),
+            )
+            decision = DecisionSummary(
+                decision_type=DecisionType.EXECUTE_ACTION,
+                reason="Post-action resolution",
+                had_action=True,
+                action_command=action_command,
+                response_prompt=text,
+                next_stage=StageEnum.COMPLETED,
+                clear_pending_cancel=False,
+            )
+            return self._shared.finalize_with_reset(decision, context.state)
 
         state = context.state.model_copy(deep=True)
         offered_slots: list[str] | None = None
@@ -236,14 +287,12 @@ class DecisionPolicy:
             response_prompt=text,
             next_stage=self._shared.resolve_stage(state, action_result),
             offered_slots=offered_slots,
+            clear_offered_services=True,
             clear_pending_cancel=(
                 action_result.command_type == ActionEnum.CANCEL_BOOKING
             ),
         )
-        if action_result.command_type in (
-            ActionEnum.CREATE_BOOKING,
-            ActionEnum.CANCEL_BOOKING,
-        ):
+        if action_result.command_type == ActionEnum.CANCEL_BOOKING:
             return self._shared.finalize_with_reset(decision, state)
         return decision
 

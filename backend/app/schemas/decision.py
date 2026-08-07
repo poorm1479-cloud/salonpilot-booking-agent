@@ -31,6 +31,9 @@ class DecisionSummary(BaseModel):
     offered_cancel_bookings: list[dict[str, str]] | None = None
     selected_cancel_booking: dict[str, str] | None = None
     clear_offered_cancel_bookings: bool = False
+    offered_services: list[dict[str, str]] | None = None
+    clear_offered_services: bool = False
+    set_booking_service: str | None = None
     pending_cancel_booking_id: str | None = None
     pending_cancel_customer_name: str | None = None
     clear_pending_cancel: bool = False

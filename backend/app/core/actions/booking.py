@@ -11,6 +11,7 @@ from app.services.service_price_formatting import format_service_price
 from app.db.booking_repository import (
     BookingNotFoundError,
     BookingRepository,
+    ServiceRecord,
     SlotConflictError,
 )
 from app.db.tenant_timezone_cache import get_cached_tenant_timezone
@@ -35,6 +36,14 @@ _BOOKING_COMMANDS = frozenset(
         ActionEnum.LOOKUP_SERVICE_PRICE,
     }
 )
+
+
+class AmbiguousServiceError(Exception):
+    """Raised when a service name matches multiple catalog entries."""
+
+    def __init__(self, candidates: list[ServiceRecord]) -> None:
+        self.candidates = candidates
+        super().__init__(f"Ambiguous service: {len(candidates)} candidates")
 
 
 class BookingAction:
@@ -64,6 +73,39 @@ class BookingAction:
             else:
                 booking_id = context.state.pending_cancel_booking_id
                 result = self.cancel_booking(context, booking_id)
+        except AmbiguousServiceError as exc:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            if command_type in (
+                ActionEnum.SEARCH_SLOTS,
+                ActionEnum.LOOKUP_SERVICE_PRICE,
+            ):
+                return ActionSummary(
+                    command_type=command_type,
+                    input=input_data,
+                    success=True,
+                    result_summary={
+                        "ambiguous_services": [
+                            {
+                                "id": candidate.id,
+                                "name": candidate.name,
+                                "price_text": format_service_price(candidate),
+                            }
+                            for candidate in exc.candidates
+                        ]
+                    },
+                    duration_ms=duration_ms,
+                    error=None,
+                )
+            return ActionSummary(
+                command_type=command_type,
+                input=input_data,
+                success=False,
+                result_summary=None,
+                duration_ms=duration_ms,
+                error="Ambiguous service",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="service",
+            )
         except ActionExecutionError as exc:
             duration_ms = int((time.perf_counter() - started) * 1000)
             return ActionSummary(
@@ -169,6 +211,7 @@ class BookingAction:
             "booking_id": record.id,
             "status": record.status,
             "service": service.name,
+            "price_text": format_service_price(service),
             "date": booking.date,
             "time": booking.time,
             "staff": staff.name,
@@ -278,13 +321,19 @@ class BookingAction:
     def _resolve_service(self, tenant_id: str, booking: BookingState):
         name = (booking.service or "").strip()
         service = self._repository.find_service_by_name(tenant_id, name)
-        if service is None:
+        if service is not None:
+            return service
+
+        candidates = self._repository.find_services_by_partial_name(tenant_id, name)
+        if not candidates:
             raise ActionExecutionError(
                 "Service not offered",
                 error_code=ActionErrorCode.VALIDATION_FAILED,
                 invalid_field="service",
             )
-        return service
+        if len(candidates) == 1:
+            return candidates[0]
+        raise AmbiguousServiceError(candidates)
 
     def _resolve_staff(self, tenant_id: str):
         staff = self._repository.get_default_staff(tenant_id)

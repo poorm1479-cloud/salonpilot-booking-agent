@@ -78,7 +78,11 @@ def _stub_repo() -> MagicMock:
         id="svc-1",
         name="Haircut",
         duration_minutes=60,
+        price_min=30.0,
+        price_max=30.0,
+        price_unit="fixed",
     )
+    repo.find_services_by_partial_name.return_value = []
     repo.get_default_staff.return_value = StaffRecord(id="staff-1", name="Alex")
     repo.find_available_slots.return_value = [
         SlotCandidate(date=_future_date(), time="10:00", staff="Alex"),
@@ -99,6 +103,7 @@ def _stub_repo() -> MagicMock:
 def test_search_slots_service_not_found_unit():
     repo = _stub_repo()
     repo.find_service_by_name.return_value = None
+    repo.find_services_by_partial_name.return_value = []
     action = BookingAction(repo)
     summary = action.execute(
         ActionEnum.SEARCH_SLOTS,
@@ -109,6 +114,183 @@ def test_search_slots_service_not_found_unit():
     assert summary.success is False
     assert summary.error_code == ActionErrorCode.VALIDATION_FAILED
     assert summary.invalid_field == "service"
+
+
+def test_search_slots_exact_match_skips_partial_unit():
+    repo = _stub_repo()
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.SEARCH_SLOTS,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    repo.find_service_by_name.assert_called_once()
+    repo.find_services_by_partial_name.assert_not_called()
+
+
+def test_search_slots_single_partial_match_auto_resolves_unit():
+    repo = _stub_repo()
+    repo.find_service_by_name.return_value = None
+    repo.find_services_by_partial_name.return_value = [
+        ServiceRecord(
+            id="svc-men",
+            name="Men's Haircut",
+            duration_minutes=30,
+            price_min=30.0,
+            price_max=30.0,
+            price_unit="fixed",
+        ),
+    ]
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.SEARCH_SLOTS,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert isinstance(summary.result_summary, list)
+    repo.find_available_slots.assert_called_once()
+
+
+def test_search_slots_ambiguous_services_unit():
+    repo = _stub_repo()
+    repo.find_service_by_name.return_value = None
+    repo.find_services_by_partial_name.return_value = [
+        ServiceRecord(
+            id="svc-men",
+            name="Men's Haircut",
+            duration_minutes=30,
+            price_min=30.0,
+            price_max=30.0,
+            price_unit="fixed",
+        ),
+        ServiceRecord(
+            id="svc-women",
+            name="Women's Haircut",
+            duration_minutes=45,
+            price_min=60.0,
+            price_max=60.0,
+            price_unit="fixed",
+        ),
+    ]
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.SEARCH_SLOTS,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert summary.result_summary == {
+        "ambiguous_services": [
+            {
+                "id": "svc-men",
+                "name": "Men's Haircut",
+                "price_text": "$30",
+            },
+            {
+                "id": "svc-women",
+                "name": "Women's Haircut",
+                "price_text": "$60",
+            },
+        ]
+    }
+    repo.find_available_slots.assert_not_called()
+
+
+def test_lookup_service_price_ambiguous_services_unit():
+    repo = _stub_repo()
+    repo.find_service_by_name.return_value = None
+    repo.find_services_by_partial_name.return_value = [
+        ServiceRecord(
+            id="svc-men",
+            name="Men's Haircut",
+            duration_minutes=30,
+            price_min=30.0,
+            price_max=30.0,
+            price_unit="fixed",
+        ),
+        ServiceRecord(
+            id="svc-women",
+            name="Women's Haircut",
+            duration_minutes=45,
+            price_min=60.0,
+            price_max=60.0,
+            price_unit="fixed",
+        ),
+    ]
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.LOOKUP_SERVICE_PRICE,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert "ambiguous_services" in summary.result_summary
+    assert len(summary.result_summary["ambiguous_services"]) == 2
+
+
+def test_create_booking_success_unit():
+    repo = _stub_repo()
+    repo.create_booking.return_value = BookingRecord(
+        id="b1",
+        service_id="svc-1",
+        staff_id="staff-1",
+        customer_id="cust-1",
+        start_time=MagicMock(),
+        end_time=MagicMock(),
+        status="confirmed",
+    )
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.CREATE_BOOKING,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert summary.result_summary["customer_id"] == "cust-1"
+    assert summary.result_summary["service"] == "Haircut"
+    assert summary.result_summary["price_text"] == "$30"
+    repo.create_booking.assert_called_once()
+
+
+def test_create_booking_ambiguous_service_fails_unit():
+    repo = _stub_repo()
+    repo.find_service_by_name.return_value = None
+    repo.find_services_by_partial_name.return_value = [
+        ServiceRecord(
+            id="svc-men",
+            name="Men's Haircut",
+            duration_minutes=30,
+            price_min=30.0,
+            price_max=30.0,
+            price_unit="fixed",
+        ),
+        ServiceRecord(
+            id="svc-women",
+            name="Women's Haircut",
+            duration_minutes=45,
+            price_min=60.0,
+            price_max=60.0,
+            price_unit="fixed",
+        ),
+    ]
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.CREATE_BOOKING,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is False
+    assert summary.error_code == ActionErrorCode.VALIDATION_FAILED
+    assert summary.invalid_field == "service"
+    repo.create_booking.assert_not_called()
 
 
 def test_search_slots_closed_day_unavailable_unit():
@@ -151,29 +333,6 @@ def test_search_slots_open_but_full_validation_failed_unit():
     assert summary.error_code == ActionErrorCode.VALIDATION_FAILED
     assert summary.invalid_field == "time"
     assert summary.error == "No slots returned"
-
-
-def test_create_booking_success_unit():
-    repo = _stub_repo()
-    repo.create_booking.return_value = BookingRecord(
-        id="b1",
-        service_id="svc-1",
-        staff_id="staff-1",
-        customer_id="cust-1",
-        start_time=MagicMock(),
-        end_time=MagicMock(),
-        status="confirmed",
-    )
-    action = BookingAction(repo)
-    summary = action.execute(
-        ActionEnum.CREATE_BOOKING,
-        _context(),
-        {},
-        time.perf_counter(),
-    )
-    assert summary.success is True
-    assert summary.result_summary["customer_id"] == "cust-1"
-    repo.create_booking.assert_called_once()
 
 
 def test_create_booking_slot_conflict_unit():

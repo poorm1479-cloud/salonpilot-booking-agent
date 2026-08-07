@@ -182,6 +182,10 @@ class ConversationOrchestrator:
             merged_context,
             decision,
         )
+        merged_context = self._apply_booking_decision_patches(
+            merged_context,
+            decision,
+        )
 
         return _DecidedTurn(
             context=context,
@@ -321,6 +325,27 @@ class ConversationOrchestrator:
         state = context.state.model_copy(update={"customer": customer})
         return context.model_copy(update={"state": state})
 
+    def _apply_booking_decision_patches(
+        self,
+        context: SessionContext,
+        decision: DecisionSummary,
+    ) -> SessionContext:
+        state = context.state
+        updates: dict = {}
+        if decision.set_booking_service is not None:
+            service_name = decision.set_booking_service.strip()
+            if service_name:
+                updates["booking"] = state.booking.model_copy(
+                    update={"service": service_name},
+                )
+        if decision.clear_offered_services:
+            updates["offered_services"] = []
+        if not updates:
+            return context
+        return context.model_copy(
+            update={"state": state.model_copy(update=updates)},
+        )
+
     def _apply_merged_state(
         self,
         merged_state: StateSnapshot,
@@ -334,6 +359,18 @@ class ConversationOrchestrator:
             state = clear_offered_slot_selection(state)
         if decision.clear_offered_cancel_bookings:
             state = state.model_copy(update={"offered_cancel_bookings": []})
+        if decision.clear_offered_services:
+            state = state.model_copy(update={"offered_services": []})
+        if decision.set_booking_service is not None:
+            service_name = decision.set_booking_service.strip()
+            if service_name:
+                state = state.model_copy(
+                    update={
+                        "booking": state.booking.model_copy(
+                            update={"service": service_name},
+                        ),
+                    },
+                )
         if decision.clear_booking_field is not None:
             state = clear_booking_field_on_state(state, decision.clear_booking_field)
         if decision.clear_customer_phone:
@@ -357,6 +394,10 @@ class ConversationOrchestrator:
         if decision.offered_cancel_bookings is not None:
             state = state.model_copy(
                 update={"offered_cancel_bookings": decision.offered_cancel_bookings},
+            )
+        if decision.offered_services is not None:
+            state = state.model_copy(
+                update={"offered_services": decision.offered_services},
             )
         if decision.selected_slot_id is not None:
             state = state.model_copy(

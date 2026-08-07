@@ -204,6 +204,34 @@ def message_for_service_price(service_name: str, price_text: str) -> str:
     )
 
 
+def booking_created_prompt(
+    service_name: str,
+    price_text: str,
+    date: str,
+    time: str,
+) -> str:
+    return f"Booked! {service_name} ({price_text}) on {date} at {time}."
+
+
+def offer_services_prompt(offered_services: list[dict[str, str]]) -> str:
+    options = ", ".join(
+        f"{service.get('name', 'service')} ({service.get('price_text', '')})"
+        for service in offered_services
+    )
+    return f"A few services match that — {options}. Which one?"
+
+
+def reselect_service_prompt(offered_services: list[dict[str, str]]) -> str:
+    options = ", ".join(
+        f"{service.get('name', 'service')} ({service.get('price_text', '')})"
+        for service in offered_services
+    )
+    return (
+        "I didn't catch which service you meant. "
+        f"Please pick one of these: {options}."
+    )
+
+
 def reselect_slot_prompt(offered_slots: list[str]) -> str:
     lines = [format_offered_slot_label(slot_id) for slot_id in offered_slots]
     options = "; ".join(lines)

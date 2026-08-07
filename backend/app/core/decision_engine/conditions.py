@@ -116,6 +116,10 @@ def is_awaiting_slot_selection(merged_state: StateSnapshot) -> bool:
     )
 
 
+def is_awaiting_service_selection(merged_state: StateSnapshot) -> bool:
+    return bool(merged_state.offered_services)
+
+
 def is_awaiting_phone_confirmation(
     context_state: StateSnapshot,
     merged_state: StateSnapshot,
@@ -253,6 +257,31 @@ def offered_slots_from_action_result(result_summary: object) -> list[str] | None
     return offered if offered else None
 
 
+def ambiguous_services_from_action_result(
+    result_summary: object,
+) -> list[dict[str, str]] | None:
+    if not isinstance(result_summary, dict):
+        return None
+    raw = result_summary.get("ambiguous_services")
+    if not isinstance(raw, list) or not raw:
+        return None
+    offered: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        offered.append(
+            {
+                "id": str(item.get("id") or ""),
+                "name": name,
+                "price_text": str(item.get("price_text") or ""),
+            }
+        )
+    return offered if offered else None
+
+
 def reset_for_new_task(
     state: StateSnapshot, *, keep_customer_info: bool = True
 ) -> StateSnapshot:
@@ -276,6 +305,7 @@ def reset_for_new_task(
             "selected_slot_id": None,
             "offered_slots": [],
             "offered_cancel_bookings": [],
+            "offered_services": [],
             "pending_cancel_booking_id": None,
             "pending_cancel_customer_name": None,
             "cancel_name_retry_used": False,
@@ -289,6 +319,10 @@ def clear_offered_slot_selection(state: StateSnapshot) -> StateSnapshot:
 
 def clear_offered_cancel_bookings(state: StateSnapshot) -> StateSnapshot:
     return state.model_copy(update={"offered_cancel_bookings": []})
+
+
+def clear_offered_services(state: StateSnapshot) -> StateSnapshot:
+    return state.model_copy(update={"offered_services": []})
 
 
 def parse_offered_slot_id(slot_id: str) -> tuple[str, str, str]:
@@ -317,10 +351,12 @@ def _ordinal_index(utterance: str) -> int | None:
     if not text:
         return None
     patterns: list[tuple[re.Pattern[str], int]] = [
-        (re.compile(r"\b(first|1st|one)\b", re.I), 0),
+        (re.compile(r"\b(first|1st)\b", re.I), 0),
         (re.compile(r"\b(second|2nd|two)\b", re.I), 1),
         (re.compile(r"\b(third|3rd|three)\b", re.I), 2),
         (re.compile(r"\b(fourth|4th|four)\b", re.I), 3),
+        # After multi-word ordinals so "second one" does not match plain "one".
+        (re.compile(r"\bone\b", re.I), 0),
     ]
     for pattern, index in patterns:
         if pattern.search(text):
@@ -408,6 +444,65 @@ def resolve_offered_cancel_booking_selection(
             ]
             if len(service_matches) == 1:
                 return service_matches[0]
+
+    return None
+
+
+def resolve_offered_service_selection(
+    offered_services: list[dict[str, str]],
+    nlu_result: NluResult,
+    *,
+    user_text: str = "",
+) -> dict[str, str] | None:
+    """Return selected offered service dict, or None if no match."""
+    if not offered_services:
+        return None
+
+    utterance = user_text.strip()
+    if not utterance:
+        utterance = " ".join(
+            entity.raw_text for entity in nlu_result.entities.values()
+        ).strip()
+
+    ordinal = _ordinal_index(utterance)
+    if ordinal is not None and 0 <= ordinal < len(offered_services):
+        return offered_services[ordinal]
+
+    needles: list[str] = []
+    service_entity = nlu_result.entities.get("service")
+    if service_entity is not None:
+        service_value = _entity_value(service_entity)
+        if service_value is not None and service_value.strip():
+            needles.append(service_value.strip().lower())
+    if utterance:
+        needles.append(utterance.lower())
+
+    for needle in needles:
+        exact_matches = [
+            service
+            for service in offered_services
+            if service.get("name", "").strip().lower() == needle
+        ]
+        if len(exact_matches) == 1:
+            return exact_matches[0]
+
+        # Prefer prefix matches so "men's" does not also hit "women's haircut".
+        prefix_matches = [
+            service
+            for service in offered_services
+            if service.get("name", "").strip().lower().startswith(needle)
+        ]
+        if len(prefix_matches) == 1:
+            return prefix_matches[0]
+
+        partial_matches = [
+            service
+            for service in offered_services
+            if needle in service.get("name", "").strip().lower()
+            or service.get("name", "").strip().lower() in needle
+        ]
+        if len(partial_matches) == 1:
+            return partial_matches[0]
 
     return None
 

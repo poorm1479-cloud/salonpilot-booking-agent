@@ -1,12 +1,15 @@
 """Unit tests for decision engine conditions."""
 
 from app.core.decision_engine.conditions import (
+    is_awaiting_service_selection,
     is_valid_phone_format,
     merge_customer,
+    resolve_offered_service_selection,
 )
 from app.schemas.enums.intent import IntentEnum
+from app.schemas.enums.stage import StageEnum
 from app.schemas.nlu import EntityValue, NluResult
-from app.schemas.state import CustomerState
+from app.schemas.state import BookingState, CustomerState, StateSnapshot
 
 
 def test_is_valid_phone_format_accepts_common_formats():
@@ -71,3 +74,63 @@ def test_merge_customer_applies_customer_name_entity():
     merged = merge_customer(customer, nlu)
 
     assert merged.name == "Jane Doe"
+
+
+def _offered_services() -> list[dict[str, str]]:
+    return [
+        {"id": "1", "name": "Men's Haircut", "price_text": "$30"},
+        {"id": "2", "name": "Women's Haircut", "price_text": "$60"},
+    ]
+
+
+def test_is_awaiting_service_selection():
+    empty = StateSnapshot(
+        stage=StageEnum.OFFERING_SERVICES,
+        booking=BookingState(service="haircut"),
+        customer=CustomerState(),
+        offered_slots=[],
+        offered_services=[],
+    )
+    awaiting = empty.model_copy(update={"offered_services": _offered_services()})
+    assert is_awaiting_service_selection(empty) is False
+    assert is_awaiting_service_selection(awaiting) is True
+
+
+def test_resolve_offered_service_selection_by_ordinal():
+    nlu = NluResult(intent=IntentEnum.BOOK_APPOINTMENT, confidence=1.0, entities={})
+    selected = resolve_offered_service_selection(
+        _offered_services(),
+        nlu,
+        user_text="the second one",
+    )
+    assert selected is not None
+    assert selected["name"] == "Women's Haircut"
+
+
+def test_resolve_offered_service_selection_by_name():
+    nlu = NluResult(
+        intent=IntentEnum.BOOK_APPOINTMENT,
+        confidence=1.0,
+        entities={
+            "service": EntityValue(
+                raw_text="men's",
+                resolved="men's",
+                confidence=1.0,
+            ),
+        },
+    )
+    selected = resolve_offered_service_selection(_offered_services(), nlu)
+    assert selected is not None
+    assert selected["name"] == "Men's Haircut"
+
+
+def test_resolve_offered_service_selection_no_match():
+    nlu = NluResult(intent=IntentEnum.BOOK_APPOINTMENT, confidence=1.0, entities={})
+    assert (
+        resolve_offered_service_selection(
+            _offered_services(),
+            nlu,
+            user_text="color",
+        )
+        is None
+    )

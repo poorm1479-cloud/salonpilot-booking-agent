@@ -190,6 +190,8 @@ class PolicyShared:
             return StageEnum.COLLECTING_DATE
         if not has_time(booking):
             return StageEnum.COLLECTING_TIME
+        if state.offered_services:
+            return StageEnum.OFFERING_SERVICES
         if state.offered_slots:
             return StageEnum.OFFERING_SLOTS
         if (

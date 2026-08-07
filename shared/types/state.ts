@@ -29,6 +29,11 @@ export type StateSnapshot = {
     date: string;
     time: string;
   }>;
+  offered_services?: Array<{
+    id: string;
+    name: string;
+    price_text: string;
+  }>;
   pending_cancel_booking_id?: string | null;
   pending_cancel_customer_name?: string | null;
   cancel_name_retry_used?: boolean;

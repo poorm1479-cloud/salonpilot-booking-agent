@@ -133,6 +133,32 @@ class BookingRepository:
                 return service
         return None
 
+    def find_services_by_partial_name(
+        self,
+        tenant_id: str,
+        name: str,
+    ) -> list[ServiceRecord]:
+        """Return active services whose names contain ``name`` (case-insensitive).
+
+        Exact matches are not special-cased here; callers that want an exact
+        fast path should use ``find_service_by_name`` first. Results are sorted
+        by service name.
+        """
+        trimmed = name.strip()
+        if not trimmed:
+            return []
+        from app.db.tenant_static_cache import get_cached_tenant_services
+
+        services = get_cached_tenant_services(
+            tenant_id,
+            lambda: self._load_active_services(tenant_id),
+        )
+        needle = trimmed.casefold()
+        matches = [
+            service for service in services if needle in service.name.casefold()
+        ]
+        return sorted(matches, key=lambda service: service.name.casefold())
+
     def _load_active_services(self, tenant_id: str) -> list[ServiceRecord]:
         response = (
             self._client.table("services")

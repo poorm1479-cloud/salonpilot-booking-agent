@@ -990,19 +990,172 @@ def test_resolve_create_booking_resets_state_for_next_task():
         command_type=ActionEnum.CREATE_BOOKING,
         input={},
         success=True,
-        result_summary={"booking_id": "bk-1"},
+        result_summary={
+            "booking_id": "bk-1",
+            "service": "Haircut",
+            "price_text": "$30",
+            "date": "2026-08-05",
+            "time": "14:00",
+        },
         duration_ms=1,
     )
 
     decision = policy.resolve(context, command, result)
 
     assert decision.next_state is not None
-    assert decision.response_prompt is not None
+    assert decision.response_prompt == messages.booking_created_prompt(
+        "Haircut",
+        "$30",
+        "2026-08-05",
+        "14:00",
+    )
     _assert_reset_for_new_task_state(
         decision.next_state,
         expected_name="Alex",
         expected_phone="555-0100",
     )
+
+
+def _offering_services_context(
+    *,
+    date: str | None = "2026-08-05",
+    time: str | None = "14:00",
+) -> SessionContext:
+    return SessionContext(
+        session_id="test-session",
+        tenant_id=None,
+        turn_index=2,
+        state=StateSnapshot(
+            stage=StageEnum.OFFERING_SERVICES,
+            booking=BookingState(
+                service="haircut",
+                date=date,
+                time=time,
+            ),
+            customer=CustomerState(),
+            offered_slots=[],
+            offered_services=[
+                {"id": "1", "name": "Men's Haircut", "price_text": "$30"},
+                {"id": "2", "name": "Women's Haircut", "price_text": "$60"},
+            ],
+        ),
+    )
+
+
+def test_resolve_search_slots_ambiguous_services_offers_selection():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="haircut",
+        date="2026-08-05",
+        time="14:00",
+    )
+    command = ActionCommand(command_type=ActionEnum.SEARCH_SLOTS)
+    result = ActionSummary(
+        command_type=ActionEnum.SEARCH_SLOTS,
+        input={},
+        success=True,
+        result_summary={
+            "ambiguous_services": [
+                {"id": "1", "name": "Men's Haircut", "price_text": "$30"},
+                {"id": "2", "name": "Women's Haircut", "price_text": "$60"},
+            ]
+        },
+        duration_ms=1,
+    )
+
+    decision = policy.resolve(context, command, result)
+
+    assert decision.next_stage == StageEnum.OFFERING_SERVICES
+    assert decision.offered_services is not None
+    assert len(decision.offered_services) == 2
+    assert "Men's Haircut" in (decision.response_prompt or "")
+    assert "$30" in (decision.response_prompt or "")
+
+
+def test_service_selection_by_ordinal_triggers_search_slots():
+    policy = DecisionPolicy()
+    decision = policy.decide(
+        _offering_services_context(),
+        _book_nlu(),
+        user_text="the first one",
+    )
+
+    assert decision.set_booking_service == "Men's Haircut"
+    assert decision.clear_offered_services is True
+    assert decision.decision_type == DecisionType.EXECUTE_ACTION
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.SEARCH_SLOTS
+
+
+def test_service_selection_by_name_triggers_search_slots():
+    policy = DecisionPolicy()
+    decision = policy.decide(
+        _offering_services_context(),
+        _book_nlu(
+            service=EntityValue(
+                raw_text="women's haircut",
+                resolved="Women's Haircut",
+                confidence=1.0,
+            ),
+        ),
+    )
+
+    assert decision.set_booking_service == "Women's Haircut"
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.SEARCH_SLOTS
+
+
+def test_service_selection_reselect_when_no_match():
+    policy = DecisionPolicy()
+    decision = policy.decide(
+        _offering_services_context(),
+        _book_nlu(),
+        user_text="color",
+    )
+
+    assert decision.set_booking_service is None
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.next_stage == StageEnum.OFFERING_SERVICES
+    assert "didn't catch" in (decision.response_prompt or "").lower()
+
+
+def test_service_selection_without_datetime_looks_up_price():
+    policy = DecisionPolicy()
+    decision = policy.decide(
+        _offering_services_context(date=None, time=None),
+        _book_nlu(),
+        user_text="the second one",
+    )
+
+    assert decision.set_booking_service == "Women's Haircut"
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.LOOKUP_SERVICE_PRICE
+
+
+def test_resolve_lookup_price_ambiguous_services_offers_selection():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(service="haircut")
+    command = ActionCommand(command_type=ActionEnum.LOOKUP_SERVICE_PRICE)
+    result = ActionSummary(
+        command_type=ActionEnum.LOOKUP_SERVICE_PRICE,
+        input={},
+        success=True,
+        result_summary={
+            "ambiguous_services": [
+                {"id": "1", "name": "Men's Haircut", "price_text": "$30"},
+                {"id": "2", "name": "Women's Haircut", "price_text": "$60"},
+            ]
+        },
+        duration_ms=1,
+    )
+
+    decision = policy.resolve(context, command, result)
+
+    assert decision.next_stage == StageEnum.OFFERING_SERVICES
+    assert decision.offered_services is not None
+    assert "Which one?" in (decision.response_prompt or "")
 
 
 def test_resolve_cancel_booking_resets_state_for_next_task():
@@ -1076,7 +1229,13 @@ def test_new_booking_after_completed_starts_clean():
             command_type=ActionEnum.CREATE_BOOKING,
             input={},
             success=True,
-            result_summary={"booking_id": "bk-1"},
+            result_summary={
+                "booking_id": "bk-1",
+                "service": "Haircut",
+                "price_text": "$30",
+                "date": "2026-08-05",
+                "time": "14:00",
+            },
             duration_ms=1,
         ),
     )

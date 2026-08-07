@@ -3,6 +3,7 @@
 from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
     clear_offered_cancel_bookings,
+    clear_offered_services,
     clear_offered_slot_selection,
     has_explicit_human_request,
     names_roughly_match,
@@ -44,10 +45,13 @@ class CancelFlow:
             merged_state.selected_slot_id or merged_state.offered_slots
         )
         cancel_list_cleanup = bool(merged_state.offered_cancel_bookings)
+        service_cleanup = bool(merged_state.offered_services)
         if slot_cleanup:
             merged_state = clear_offered_slot_selection(merged_state)
         if cancel_list_cleanup:
             merged_state = clear_offered_cancel_bookings(merged_state)
+        if service_cleanup:
+            merged_state = clear_offered_services(merged_state)
 
         def _finish(decision: DecisionSummary) -> DecisionSummary:
             updates: dict[str, bool] = {}
@@ -55,6 +59,8 @@ class CancelFlow:
                 updates["clear_offered_slots"] = True
             if cancel_list_cleanup:
                 updates["clear_offered_cancel_bookings"] = True
+            if service_cleanup:
+                updates["clear_offered_services"] = True
             if updates:
                 return decision.model_copy(update=updates)
             return decision

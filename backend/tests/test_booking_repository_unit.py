@@ -97,3 +97,31 @@ def test_get_services_by_ids_batches_and_dedupes():
     client.table.assert_called_once_with("services")
     in_call = client.table.return_value.select.return_value.eq.return_value.in_
     in_call.assert_called_once_with("id", ["svc-1", "svc-2"])
+
+
+def test_find_services_by_partial_name_matches_and_sorts(monkeypatch):
+    from app.db.booking_repository import ServiceRecord
+
+    services = [
+        ServiceRecord(id="2", name="Women's Haircut", duration_minutes=45),
+        ServiceRecord(id="1", name="Men's Haircut", duration_minutes=30),
+        ServiceRecord(id="3", name="Color", duration_minutes=90),
+        ServiceRecord(id="4", name="Kids Cut", duration_minutes=20),
+    ]
+    monkeypatch.setattr(
+        "app.db.tenant_static_cache.get_cached_tenant_services",
+        lambda tenant_id, loader: services,
+    )
+    repo = BookingRepository(MagicMock())
+
+    found = repo.find_services_by_partial_name("tenant-1", "haircut")
+    assert [service.name for service in found] == [
+        "Men's Haircut",
+        "Women's Haircut",
+    ]
+
+    assert repo.find_services_by_partial_name("tenant-1", "  ") == []
+    assert repo.find_services_by_partial_name("tenant-1", "massage") == []
+    assert [s.name for s in repo.find_services_by_partial_name("tenant-1", "color")] == [
+        "Color"
+    ]

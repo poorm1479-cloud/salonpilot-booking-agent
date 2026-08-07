@@ -38,6 +38,9 @@ class _FakeTenantRepository:
     def is_tenant_member(self, auth_user_id: str, tenant_id: str) -> bool:
         return (auth_user_id, tenant_id) in self._members
 
+    def is_onboarding_complete(self, tenant_id: str) -> bool:
+        return True
+
 
 def _create_authenticated_session(user_id: str) -> str:
     fake_repo = _FakeTenantRepository(members={(MEMBER_USER, TENANT_ID)})

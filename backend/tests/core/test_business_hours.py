@@ -1,15 +1,16 @@
-"""Ensure slot search and booking validation share one business-hours source."""
+"""Unit tests for resolve_day_hours and shared business-hours constants."""
 
-from datetime import time
+from datetime import date, time
+
+import pytest
 
 from app.core import business_hours
 from app.core.actions import booking as booking_action_module
-from app.db import booking_repository
-
-
-def test_booking_repository_reexports_shared_business_hours():
-    assert booking_repository.BUSINESS_OPEN is business_hours.BUSINESS_OPEN
-    assert booking_repository.BUSINESS_CLOSE is business_hours.BUSINESS_CLOSE
+from app.core.business_hours import (
+    BUSINESS_CLOSE,
+    BUSINESS_OPEN,
+    resolve_day_hours,
+)
 
 
 def test_hour_constants_align_with_time_objects():
@@ -20,3 +21,33 @@ def test_hour_constants_align_with_time_objects():
 def test_booking_action_validates_using_same_module_constants():
     assert booking_action_module.OPEN_HOUR is business_hours.OPEN_HOUR
     assert booking_action_module.CLOSE_HOUR is business_hours.CLOSE_HOUR
+
+
+def test_resolve_day_hours_none_falls_back_to_global():
+    # Wednesday 2026-08-05
+    assert resolve_day_hours(None, date(2026, 8, 5)) == (BUSINESS_OPEN, BUSINESS_CLOSE)
+
+
+def test_resolve_day_hours_missing_key_falls_back_to_global():
+    hours = {"mon": {"open": "10:00", "close": "16:00"}}
+    # Wednesday — key absent entirely
+    assert resolve_day_hours(hours, date(2026, 8, 5)) == (BUSINESS_OPEN, BUSINESS_CLOSE)
+
+
+def test_resolve_day_hours_parses_configured_day():
+    hours = {"wed": {"open": "10:00", "close": "16:00"}}
+    assert resolve_day_hours(hours, date(2026, 8, 5)) == (time(10, 0), time(16, 0))
+
+
+def test_resolve_day_hours_null_day_means_closed():
+    hours = {"wed": None}
+    assert resolve_day_hours(hours, date(2026, 8, 5)) is None
+
+
+def test_resolve_day_hours_malformed_raises():
+    with pytest.raises(ValueError):
+        resolve_day_hours({"wed": {"open": "10:00", "close": "09:00"}}, date(2026, 8, 5))
+    with pytest.raises(ValueError):
+        resolve_day_hours({"wed": {"open": "bad", "close": "18:00"}}, date(2026, 8, 5))
+    with pytest.raises(ValueError):
+        resolve_day_hours({"wed": {"open": "09:00"}}, date(2026, 8, 5))

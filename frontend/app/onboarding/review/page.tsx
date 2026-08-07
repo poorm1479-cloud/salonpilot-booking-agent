@@ -12,8 +12,9 @@ import {
   updateBusinessHours,
   type EnrichProgressEvent,
   type ServiceCatalogItem,
-  type ServiceCreatePayload,
+  type ServiceCreate,
 } from "@/lib/signup-api";
+import { PriceUnit, ServiceSource, ServiceType } from "@shared/services";
 import { getStoredTenantId } from "@/lib/tenant-storage";
 
 type EditableService = {
@@ -25,8 +26,8 @@ type EditableService = {
   duration_min: string;
   requires_consultation: boolean;
   price_unit: ServiceCatalogItem["price_unit"];
-  service_type: NonNullable<ServiceCatalogItem["service_type"]>;
-  source: "manual" | "ai_extracted";
+  service_type: ServiceCatalogItem["service_type"];
+  source: ServiceSource.manual | ServiceSource.ai_extracted;
   isNew: boolean;
 };
 
@@ -74,8 +75,8 @@ function catalogToEditable(items: ServiceCatalogItem[]): EditableService[] {
     duration_min: item.duration_min != null ? String(item.duration_min) : "",
     requires_consultation: Boolean(item.requires_consultation),
     price_unit: item.price_unit ?? null,
-    service_type: item.service_type ?? "core",
-    source: "ai_extracted",
+    service_type: item.service_type,
+    source: ServiceSource.ai_extracted,
     isNew: false,
   }));
 }
@@ -90,8 +91,8 @@ function emptyService(): EditableService {
     duration_min: "",
     requires_consultation: false,
     price_unit: null,
-    service_type: "core",
-    source: "manual",
+    service_type: ServiceType.core,
+    source: ServiceSource.manual,
     isNew: true,
   };
 }
@@ -105,28 +106,28 @@ function parseOptionalNumber(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function inferPriceUnit(row: EditableService): ServiceCreatePayload["price_unit"] {
+function inferPriceUnit(row: EditableService): ServiceCreate["price_unit"] {
   if (row.price_unit) {
     return row.price_unit;
   }
   if (row.requires_consultation) {
-    return "consultation_required";
+    return PriceUnit.consultation_required;
   }
   const min = parseOptionalNumber(row.price_min);
   const max = parseOptionalNumber(row.price_max);
   if (min != null && max != null && min !== max) {
-    return "range";
+    return PriceUnit.range;
   }
   if (min != null && max == null) {
-    return "starting_at";
+    return PriceUnit.starting_at;
   }
   if (min != null && max != null && min === max) {
-    return "fixed";
+    return PriceUnit.fixed;
   }
   return null;
 }
 
-function toServiceCreate(row: EditableService): ServiceCreatePayload {
+function toServiceCreate(row: EditableService): ServiceCreate {
   const duration = Number(row.duration_min);
   const priceMin = parseOptionalNumber(row.price_min);
   const priceMax = parseOptionalNumber(row.price_max);
@@ -134,11 +135,14 @@ function toServiceCreate(row: EditableService): ServiceCreatePayload {
     name: row.name.trim() || "Untitled",
     duration_minutes: duration,
     category: row.category.trim() || "General",
+    // Dual-write deprecated price column to match backend service_catalog_item_to_service_create.
+    price: priceMin,
     price_min: priceMin,
     price_max: priceMax,
     price_unit: inferPriceUnit(row),
     service_type: row.service_type,
     requires_consultation: row.requires_consultation,
+    included_items: null,
     source: row.source,
     is_active: true,
   };

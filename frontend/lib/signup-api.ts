@@ -1,3 +1,32 @@
+import type {
+  EnrichProgressEvent,
+  OnboardingEnrichmentResult,
+  PlaceSearchResult,
+} from "@shared/onboarding";
+import type {
+  BusinessHoursPayload,
+  BulkReplaceServicesResponse,
+  ServiceCreate,
+  UpdateBusinessHoursResponse,
+} from "@shared/services";
+
+export type {
+  EnrichProgressEvent,
+  EnrichStage,
+  OnboardingEnrichmentResult,
+  PlaceSearchResult,
+  PlacesDetailsPayload,
+  SalonProfile,
+  SalonService,
+  ServiceCatalog,
+  ServiceCatalogItem,
+} from "@shared/onboarding";
+export type {
+  BusinessHoursDay,
+  BusinessHoursPayload,
+  ServiceCreate,
+} from "@shared/services";
+
 const API_BASE = "http://127.0.0.1:8000";
 
 export type CreateTenantResponse = {
@@ -8,126 +37,6 @@ export type CreateTenantResponse = {
   staff_id: string;
   timezone_source?: "zip_resolved" | "user_override" | null;
 };
-
-export type PlaceSearchResult = {
-  name: string;
-  formatted_address: string;
-  lat: number;
-  lng: number;
-  google_place_id?: string | null;
-  website?: string | null;
-};
-
-export type SalonService = {
-  name: string;
-  price_min?: number | null;
-  price_max?: number | null;
-  duration_min?: number | null;
-  category?: string | null;
-  service_type?: "core" | "add_on" | "package" | "amenity";
-  requires_consultation?: boolean;
-  price_unit?:
-    | "fixed"
-    | "starting_at"
-    | "range"
-    | "consultation_required"
-    | null;
-  included_items?: string[] | null;
-};
-
-export type SalonProfile = {
-  description?: string | null;
-  services: SalonService[];
-  amenities?: string[];
-  specialties: string[];
-  business_hours?: Record<string, string> | null;
-  social_links?: Record<string, string> | null;
-  confidence: "high" | "medium" | "low";
-  provider_used?: "groq" | "openai" | null;
-};
-
-export type ServiceCatalogItem = {
-  category: string;
-  name: string;
-  price_min?: number | null;
-  price_max?: number | null;
-  price_unit?:
-    | "fixed"
-    | "starting_at"
-    | "range"
-    | "consultation_required"
-    | null;
-  duration_min?: number | null;
-  source_page?: string | null;
-  service_type?: "core" | "add_on" | "package" | "amenity";
-  requires_consultation?: boolean;
-  included_items?: string[] | null;
-};
-
-export type ServiceCatalog = {
-  items: ServiceCatalogItem[];
-  description?: string | null;
-  extraction_confidence: "high" | "medium" | "low";
-  pages_used: string[];
-  warnings: string[];
-  provider_used?: "groq" | "openai" | null;
-};
-
-export type PlacesDetailsPayload = {
-  place_id: string;
-  name: string;
-  formatted_address: string;
-  lat: number;
-  lng: number;
-  website?: string | null;
-  phone?: string | null;
-  weekday_text?: string[] | null;
-};
-
-export type OnboardingEnrichmentResult = {
-  places_details: PlacesDetailsPayload | null;
-  service_catalog: ServiceCatalog | null;
-  salon_profile: SalonProfile | null;
-  website_url: string | null;
-  sources_used: string[];
-  warnings: string[];
-};
-
-export type EnrichStage =
-  | "places"
-  | "discovery"
-  | "fetch"
-  | "merge"
-  | "ai_extract"
-  | "done";
-
-export type EnrichProgressEvent =
-  | {
-      type: "stage";
-      stage: EnrichStage;
-      status: "started" | "done" | "done_with_warnings" | "skipped" | "failed";
-      message: string;
-      detail?: string | null;
-      current?: number | null;
-      total?: number | null;
-    }
-  | {
-      type: "fetch_page";
-      url: string;
-      index: number;
-      total: number;
-      status: "fetching" | "ok" | "failed";
-      message?: string | null;
-    }
-  | {
-      type: "result";
-      data: OnboardingEnrichmentResult;
-    }
-  | {
-      type: "error";
-      message: string;
-      recoverable: boolean;
-    };
 
 export type CreateTenantInput = {
   accessToken: string;
@@ -470,36 +379,11 @@ export async function retryPhoneProvisioning(
   return (await response.json()) as TenantDetails;
 }
 
-export type BusinessHoursDay =
-  | { open: string; close: string }
-  | null;
-
-export type BusinessHoursPayload = Record<string, BusinessHoursDay>;
-
-export type ServiceCreatePayload = {
-  name: string;
-  duration_minutes: number;
-  category?: string;
-  price_min?: number | null;
-  price_max?: number | null;
-  price_unit?:
-    | "fixed"
-    | "starting_at"
-    | "range"
-    | "consultation_required"
-    | null;
-  service_type?: "core" | "add_on" | "package" | "amenity";
-  requires_consultation?: boolean;
-  included_items?: string[] | null;
-  source?: "manual" | "ai_extracted" | "places";
-  is_active?: boolean;
-};
-
 export async function updateBusinessHours(
   tenantId: string,
   accessToken: string,
   businessHours: BusinessHoursPayload,
-): Promise<{ tenant_id: string; onboarding_completed_at: string | null }> {
+): Promise<UpdateBusinessHoursResponse> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}/tenants/${tenantId}/business-hours`, {
@@ -520,18 +404,15 @@ export async function updateBusinessHours(
     throw new SignupApiError(await parseErrorResponse(response), response.status);
   }
 
-  return (await response.json()) as {
-    tenant_id: string;
-    onboarding_completed_at: string | null;
-  };
+  return (await response.json()) as UpdateBusinessHoursResponse;
 }
 
 export async function bulkReplaceServices(
   tenantId: string,
   accessToken: string,
-  services: ServiceCreatePayload[],
+  services: ServiceCreate[],
   amenities: string[] = [],
-): Promise<{ tenant_id: string; onboarding_completed_at: string | null }> {
+): Promise<BulkReplaceServicesResponse> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}/tenants/${tenantId}/services/bulk`, {
@@ -552,8 +433,5 @@ export async function bulkReplaceServices(
     throw new SignupApiError(await parseErrorResponse(response), response.status);
   }
 
-  return (await response.json()) as {
-    tenant_id: string;
-    onboarding_completed_at: string | null;
-  };
+  return (await response.json()) as BulkReplaceServicesResponse;
 }

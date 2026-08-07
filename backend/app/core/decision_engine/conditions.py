@@ -190,6 +190,10 @@ def is_awaiting_cancel_confirmation(context_state: StateSnapshot) -> bool:
     return context_state.stage == StageEnum.CONFIRM_CANCEL
 
 
+def is_awaiting_booking_confirmation(context_state: StateSnapshot) -> bool:
+    return context_state.stage == StageEnum.CONFIRM_BOOKING
+
+
 def is_awaiting_cancel_selection(context_state: StateSnapshot) -> bool:
     return (
         context_state.stage == StageEnum.CONFIRM_CANCEL_SELECT

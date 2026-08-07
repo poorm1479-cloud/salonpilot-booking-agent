@@ -4,6 +4,7 @@ from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
     ambiguous_services_from_action_result,
     has_service,
+    is_awaiting_booking_confirmation,
     is_awaiting_cancel_confirmation,
     is_awaiting_cancel_name_confirmation,
     is_awaiting_cancel_phone_confirmation,
@@ -66,6 +67,13 @@ class DecisionPolicy:
 
         if is_awaiting_cancel_confirmation(context.state):
             return self._cancel_flow.decide_while_confirm_cancel(
+                context,
+                nlu_result,
+                user_text=user_text,
+            )
+
+        if is_awaiting_booking_confirmation(context.state):
+            return self._booking_flow.decide_while_confirm_booking(
                 context,
                 nlu_result,
                 user_text=user_text,
@@ -246,6 +254,22 @@ class DecisionPolicy:
                 clear_offered_services=True,
             )
 
+        if action_result.command_type == ActionEnum.CONFIRM_BOOKING:
+            result = action_result.result_summary or {}
+            return DecisionSummary(
+                decision_type=DecisionType.ASK_MORE_INFO,
+                reason="Post-action resolution",
+                had_action=True,
+                action_command=action_command,
+                response_prompt=messages.confirm_booking_prompt(
+                    str(result.get("service") or "your appointment"),
+                    str(result.get("price_text") or ""),
+                    str(result.get("date") or ""),
+                    str(result.get("time") or ""),
+                ),
+                next_stage=StageEnum.CONFIRM_BOOKING,
+            )
+
         if action_result.command_type == ActionEnum.CREATE_BOOKING:
             result = action_result.result_summary or {}
             text = messages.booking_created_prompt(
@@ -322,6 +346,17 @@ class DecisionPolicy:
                     if action_result.invalid_field == "phone":
                         next_stage = StageEnum.CONFIRMING
                     elif action_result.invalid_field is not None:
+                        next_stage = STAGE_FOR_FIELD[action_result.invalid_field]
+                        if action_result.invalid_field != "phone":
+                            clear_booking_field = action_result.invalid_field
+                    else:
+                        next_stage = StageEnum.COLLECTING_TIME
+                case ActionErrorCode.SYSTEM_ERROR:
+                    next_stage = StageEnum.TRANSFERRED
+        elif action_command.command_type == ActionEnum.CONFIRM_BOOKING:
+            match error_code:
+                case ActionErrorCode.VALIDATION_FAILED:
+                    if action_result.invalid_field is not None:
                         next_stage = STAGE_FOR_FIELD[action_result.invalid_field]
                         if action_result.invalid_field != "phone":
                             clear_booking_field = action_result.invalid_field

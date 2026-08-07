@@ -76,7 +76,7 @@ class PhoneConfirmationFlow:
                     "Corrected phone number failed format validation",
                 )
             return self._shared.from_rule(
-                ConversationRule.CREATE_BOOKING,
+                ConversationRule.CONFIRM_BOOKING,
                 "User provided corrected phone number",
                 merged_state,
                 set_phone_confirmed=True,
@@ -84,7 +84,7 @@ class PhoneConfirmationFlow:
 
         if phone_confirmation_yes(nlu_result):
             return self._shared.from_rule(
-                ConversationRule.CREATE_BOOKING,
+                ConversationRule.CONFIRM_BOOKING,
                 "User confirmed phone number",
                 merged_state,
                 set_phone_confirmed=True,

@@ -97,7 +97,7 @@ def test_confirming_ignores_misclassified_greeting():
 
     assert decision.decision_type == DecisionType.EXECUTE_ACTION
     assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
     assert decision.set_phone_confirmed is True
 
 
@@ -282,7 +282,7 @@ def test_slot_selection_by_ordinal_then_create_booking_next_turn():
     book_decision = policy.decide(context, _book_nlu())
     assert book_decision.decision_type == DecisionType.EXECUTE_ACTION
     assert book_decision.action_command is not None
-    assert book_decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert book_decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
 
 
 def _confirming_phone_context() -> SessionContext:
@@ -327,7 +327,7 @@ def test_confirming_ignores_misclassified_transfer_human_without_keywords():
 
     assert decision.decision_type == DecisionType.EXECUTE_ACTION
     assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
     assert decision.set_phone_confirmed is True
 
 
@@ -521,7 +521,7 @@ def test_valid_international_phone_correction_creates_booking():
 
     assert decision.decision_type == DecisionType.EXECUTE_ACTION
     assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
     assert decision.set_phone_confirmed is True
 
 
@@ -919,8 +919,8 @@ def test_cancel_phone_confirm_after_slot_selection_routes_to_find_not_create():
     assert decision.set_phone_confirmed is True
 
 
-def test_booking_phone_confirm_still_creates_with_stale_slot_id_on_session():
-    """Booking flow phone confirmation must still CREATE_BOOKING at CONFIRMING stage."""
+def test_booking_phone_confirm_still_previews_with_stale_slot_id_on_session():
+    """Booking flow phone confirmation must CONFIRM_BOOKING at CONFIRMING stage."""
     policy = DecisionPolicy()
     context = _confirming_phone_context()
     context.state.selected_slot_id = "2026-08-05_14:00_Jane"
@@ -935,7 +935,7 @@ def test_booking_phone_confirm_still_creates_with_stale_slot_id_on_session():
 
     assert decision.decision_type == DecisionType.EXECUTE_ACTION
     assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
     assert decision.set_phone_confirmed is True
 
 
@@ -1254,3 +1254,131 @@ def test_new_booking_after_completed_starts_clean():
     assert follow_up.action_command is None
     assert follow_up.next_stage == StageEnum.COLLECTING_SERVICE
     assert follow_up.response_prompt == messages.ask_prompt(ActionEnum.ASK_SERVICE)
+
+
+def _confirm_booking_context() -> SessionContext:
+    return SessionContext(
+        session_id="test-session",
+        tenant_id=None,
+        turn_index=6,
+        state=StateSnapshot(
+            stage=StageEnum.CONFIRM_BOOKING,
+            booking=BookingState(
+                service="Haircut",
+                date="2026-08-05",
+                time="14:00",
+                staff="Jane",
+            ),
+            customer=CustomerState(
+                phone="555-0100",
+                phone_confirmed=True,
+                name="Alex",
+            ),
+            offered_slots=["2026-08-05_14:00_Jane"],
+            selected_slot_id="2026-08-05_14:00_Jane",
+        ),
+    )
+
+
+def test_resolve_confirm_booking_asks_for_yes_no():
+    policy = DecisionPolicy()
+    command = ActionCommand(command_type=ActionEnum.CONFIRM_BOOKING)
+    result = ActionSummary(
+        command_type=ActionEnum.CONFIRM_BOOKING,
+        input={},
+        success=True,
+        result_summary={
+            "service": "Haircut",
+            "price_text": "$30",
+            "date": "2026-08-05",
+            "time": "14:00",
+            "staff": "Jane",
+        },
+        duration_ms=1,
+    )
+
+    decision = policy.resolve(_confirm_booking_context(), command, result)
+
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.next_stage == StageEnum.CONFIRM_BOOKING
+    assert decision.response_prompt == messages.confirm_booking_prompt(
+        "Haircut",
+        "$30",
+        "2026-08-05",
+        "14:00",
+    )
+
+
+def test_confirm_booking_yes_dispatches_create_booking():
+    policy = DecisionPolicy()
+    nlu = NluResult(
+        intent=IntentEnum.BOOK_APPOINTMENT,
+        confidence=1.0,
+        entities={
+            "confirmation": EntityValue(
+                raw_text="yes",
+                resolved="yes",
+                confidence=1.0,
+            ),
+        },
+    )
+    decision = policy.decide(_confirm_booking_context(), nlu, user_text="yes")
+
+    assert decision.decision_type == DecisionType.EXECUTE_ACTION
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+
+
+def test_confirm_booking_no_returns_to_collecting_time():
+    policy = DecisionPolicy()
+    nlu = NluResult(
+        intent=IntentEnum.BOOK_APPOINTMENT,
+        confidence=1.0,
+        entities={
+            "confirmation": EntityValue(
+                raw_text="no",
+                resolved="no",
+                confidence=1.0,
+            ),
+        },
+    )
+    decision = policy.decide(_confirm_booking_context(), nlu, user_text="no")
+
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.action_command is None
+    assert decision.next_stage == StageEnum.COLLECTING_TIME
+    assert decision.clear_offered_slots is True
+    assert decision.clear_booking_field == "time"
+    assert decision.response_prompt == messages.booking_confirmation_declined_prompt()
+
+
+def test_confirm_booking_ambiguous_reprompts():
+    policy = DecisionPolicy()
+    nlu = NluResult(
+        intent=IntentEnum.BOOK_APPOINTMENT,
+        confidence=1.0,
+        entities={},
+    )
+    decision = policy.decide(_confirm_booking_context(), nlu, user_text="maybe")
+
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.action_command is None
+    assert decision.next_stage == StageEnum.CONFIRM_BOOKING
+    assert decision.response_prompt == messages.confirm_booking_clarify_prompt()
+
+
+def test_confirm_booking_honors_explicit_human_request():
+    policy = DecisionPolicy()
+    nlu = NluResult(
+        intent=IntentEnum.BOOK_APPOINTMENT,
+        confidence=1.0,
+        entities={},
+    )
+    decision = policy.decide(
+        _confirm_booking_context(),
+        nlu,
+        user_text="I want to talk to a human",
+    )
+
+    assert decision.decision_type == DecisionType.END
+    assert decision.next_stage == StageEnum.START

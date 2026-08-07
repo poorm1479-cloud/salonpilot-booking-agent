@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 _BOOKING_COMMANDS = frozenset(
     {
         ActionEnum.SEARCH_SLOTS,
+        ActionEnum.CONFIRM_BOOKING,
         ActionEnum.CREATE_BOOKING,
         ActionEnum.FIND_CANCELABLE_BOOKING,
         ActionEnum.CANCEL_BOOKING,
@@ -64,6 +65,8 @@ class BookingAction:
         try:
             if command_type == ActionEnum.SEARCH_SLOTS:
                 result = self.search_slots(context)
+            elif command_type == ActionEnum.CONFIRM_BOOKING:
+                result = self.confirm_booking_preview(context)
             elif command_type == ActionEnum.CREATE_BOOKING:
                 result = self.create_booking(context)
             elif command_type == ActionEnum.FIND_CANCELABLE_BOOKING:
@@ -176,6 +179,23 @@ class BookingAction:
             {"date": slot.date, "time": slot.time, "staff": slot.staff}
             for slot in slots
         ]
+
+    def confirm_booking_preview(self, context: SessionContext) -> dict[str, Any]:
+        """Validate booking fields and return a preview without writing to the DB."""
+        booking = context.state.booking
+        self._validate_booking_for_create(booking)
+        tenant_id = self._require_tenant_id(context)
+        timezone = self._require_tenant_timezone(tenant_id)
+        self._validate_date_not_past(booking, timezone)
+        service = self._resolve_service(tenant_id, booking)
+        staff = self._resolve_staff(tenant_id)
+        return {
+            "service": service.name,
+            "price_text": format_service_price(service),
+            "date": booking.date,
+            "time": booking.time,
+            "staff": staff.name,
+        }
 
     def create_booking(self, context: SessionContext) -> dict[str, Any]:
         booking = context.state.booking

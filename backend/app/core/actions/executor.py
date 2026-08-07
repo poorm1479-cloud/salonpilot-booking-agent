@@ -31,6 +31,7 @@ class ActionExecutor:
 
         if command_type in {
             ActionEnum.SEARCH_SLOTS,
+            ActionEnum.CONFIRM_BOOKING,
             ActionEnum.CREATE_BOOKING,
             ActionEnum.FIND_CANCELABLE_BOOKING,
             ActionEnum.CANCEL_BOOKING,
@@ -71,7 +72,6 @@ class ActionExecutor:
             ActionEnum.ASK_DATE,
             ActionEnum.ASK_TIME,
             ActionEnum.OFFER_SLOTS,
-            ActionEnum.CONFIRM_BOOKING,
         }:
             return self._conversational_result(command_type)
         if command_type == ActionEnum.NONE:

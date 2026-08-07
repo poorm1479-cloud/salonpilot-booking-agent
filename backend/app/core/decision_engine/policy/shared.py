@@ -57,6 +57,7 @@ class PolicyShared:
         }
         execute_rules = {
             ConversationRule.SEARCH_SLOTS: ActionEnum.SEARCH_SLOTS,
+            ConversationRule.CONFIRM_BOOKING: ActionEnum.CONFIRM_BOOKING,
             ConversationRule.CREATE_BOOKING: ActionEnum.CREATE_BOOKING,
             ConversationRule.FIND_CANCELABLE_BOOKING: ActionEnum.FIND_CANCELABLE_BOOKING,
             ConversationRule.CANCEL_BOOKING: ActionEnum.CANCEL_BOOKING,
@@ -98,13 +99,13 @@ class PolicyShared:
 
         if rule in execute_rules:
             command = ActionCommand(command_type=execute_rules[rule])
-            if rule == ConversationRule.CREATE_BOOKING and not (
+            if rule == ConversationRule.CONFIRM_BOOKING and not (
                 merged_state is not None
                 and has_confirmed_phone(merged_state.customer)
             ):
                 if set_phone_confirmed is not True:
                     raise RuntimeError(
-                        "CREATE_BOOKING requires confirmed customer phone"
+                        "CONFIRM_BOOKING requires confirmed customer phone"
                     )
             return DecisionSummary(
                 decision_type=DecisionType.EXECUTE_ACTION,

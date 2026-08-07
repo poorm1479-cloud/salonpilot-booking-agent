@@ -1,6 +1,7 @@
 """Unit tests for decision engine conditions."""
 
 from app.core.decision_engine.conditions import (
+    is_awaiting_booking_confirmation,
     is_awaiting_service_selection,
     is_valid_phone_format,
     merge_customer,
@@ -134,3 +135,20 @@ def test_resolve_offered_service_selection_no_match():
         )
         is None
     )
+
+
+def test_is_awaiting_booking_confirmation():
+    waiting = StateSnapshot(
+        stage=StageEnum.CONFIRM_BOOKING,
+        booking=BookingState(),
+        customer=CustomerState(),
+        offered_slots=[],
+    )
+    not_waiting = StateSnapshot(
+        stage=StageEnum.CONFIRMING,
+        booking=BookingState(),
+        customer=CustomerState(),
+        offered_slots=[],
+    )
+    assert is_awaiting_booking_confirmation(waiting) is True
+    assert is_awaiting_booking_confirmation(not_waiting) is False

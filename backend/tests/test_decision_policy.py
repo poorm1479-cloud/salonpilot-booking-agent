@@ -140,7 +140,7 @@ def test_decide_create_booking_when_phone_confirmed():
 
     assert decision.decision_type == DecisionType.EXECUTE_ACTION
     assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
 
 
 def test_decide_phone_confirmation_yes_creates_booking():
@@ -157,7 +157,7 @@ def test_decide_phone_confirmation_yes_creates_booking():
     decision = policy.decide(context, nlu)
 
     assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
     assert decision.set_phone_confirmed is True
 
 
@@ -175,7 +175,7 @@ def test_decide_phone_correction_on_confirm():
     decision = policy.decide(context, nlu)
 
     assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.CREATE_BOOKING
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
     assert decision.set_phone_confirmed is True
 
 

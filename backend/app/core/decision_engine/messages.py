@@ -126,6 +126,29 @@ def cancel_confirmation_clarify_prompt() -> str:
     )
 
 
+def confirm_booking_prompt(
+    service: str,
+    price_text: str,
+    date: str,
+    time: str,
+) -> str:
+    return (
+        f"Ready to book {service} ({price_text}) on {date} at {time}? "
+        "Just say yes or no."
+    )
+
+
+def confirm_booking_clarify_prompt() -> str:
+    return (
+        "Sorry, I didn't catch that — should I book this appointment? "
+        "Please reply yes or no."
+    )
+
+
+def booking_confirmation_declined_prompt() -> str:
+    return "No problem — what date and time would work better?"
+
+
 def confirm_cancel_name_prompt() -> str:
     return "To confirm the cancellation, may I have your name please?"
 
@@ -270,6 +293,17 @@ def message_for_failure(
         match error_code:
             case ActionErrorCode.SLOT_CONFLICT:
                 return "That time was just booked by someone else — want me to find another?"
+            case ActionErrorCode.VALIDATION_FAILED:
+                if invalid_field == "time":
+                    return (
+                        "That doesn't look like a valid time — please use a format like "
+                        "9 AM, 4:30 PM, or 16:00."
+                    )
+                return "That doesn't look like a valid time for this booking — could you give me another?"
+            case ActionErrorCode.SYSTEM_ERROR:
+                return "I'm having trouble completing the booking right now — let me connect you with someone."
+    if command_type == ActionEnum.CONFIRM_BOOKING:
+        match error_code:
             case ActionErrorCode.VALIDATION_FAILED:
                 if invalid_field == "time":
                     return (

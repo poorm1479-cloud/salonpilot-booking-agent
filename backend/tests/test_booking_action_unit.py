@@ -259,6 +259,27 @@ def test_create_booking_success_unit():
     repo.create_booking.assert_called_once()
 
 
+def test_confirm_booking_preview_does_not_write_unit():
+    repo = _stub_repo()
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.CONFIRM_BOOKING,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert summary.result_summary == {
+        "service": "Haircut",
+        "price_text": "$30",
+        "date": _future_date(),
+        "time": "10:00",
+        "staff": "Alex",
+    }
+    repo.create_booking.assert_not_called()
+    repo.get_or_create_customer.assert_not_called()
+
+
 def test_create_booking_ambiguous_service_fails_unit():
     repo = _stub_repo()
     repo.find_service_by_name.return_value = None

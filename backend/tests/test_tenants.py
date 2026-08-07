@@ -1,4 +1,4 @@
-﻿"""Tests for POST /tenants (Places-backed salon signup)."""
+"""Tests for POST /tenants (Places-backed salon signup)."""
 
 from __future__ import annotations
 
@@ -821,3 +821,99 @@ def test_fetch_place_details_live():
     assert isinstance(details.lat, float)
     assert isinstance(details.lng, float)
 
+
+def test_search_places_and_enrich_remain_callable_without_auth():
+    """Pre-signup preview stays anonymous; auth is optional for higher quotas."""
+    with patch("app.api.tenants.search_places", return_value=[]):
+        response = client.get("/tenants/search-places", params={"query": "salon"})
+    assert response.status_code == 200
+
+    async def _empty_stream(_request):
+        if False:  # pragma: no cover - makes this an async generator
+            yield None
+
+    with patch(
+        "app.api.tenants.enrich_salon_onboarding_stream",
+        side_effect=_empty_stream,
+    ):
+        response = client.post(
+            "/tenants/enrich-onboarding",
+            json={
+                "serp_result": {
+                    "name": "Mock",
+                    "formatted_address": "1 Main",
+                    "lat": 1.0,
+                    "lng": 2.0,
+                }
+            },
+        )
+    assert response.status_code == 200
+
+
+def test_invalid_bearer_on_search_places_returns_401():
+    response = client.get(
+        "/tenants/search-places",
+        params={"query": "salon"},
+        headers={"Authorization": "Bearer not-a-real-token"},
+    )
+    assert response.status_code == 401
+
+
+def test_xff_spoof_ignored_when_trusted_proxy_count_zero(monkeypatch):
+    from app.api.rate_limit import (
+        IPRateLimiter,
+        get_client_ip,
+        reset_serpapi_search_rate_limiter,
+    )
+
+    monkeypatch.setenv("TRUSTED_PROXY_COUNT", "0")
+    reset_serpapi_search_rate_limiter()
+
+    # Replace anonymous limiter with a tiny window for the real peer IP.
+    tiny = IPRateLimiter(max_requests=1, window_seconds=60)
+    monkeypatch.setattr("app.api.rate_limit._serpapi_search_limiter", tiny)
+
+    with patch("app.api.tenants.search_places", return_value=[]):
+        first = client.get(
+            "/tenants/search-places",
+            params={"query": "salon"},
+            headers={"X-Forwarded-For": "203.0.113.9"},
+        )
+        second = client.get(
+            "/tenants/search-places",
+            params={"query": "salon"},
+            headers={"X-Forwarded-For": "198.51.100.7"},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def test_get_client_ip_uses_xff_only_when_trusted(monkeypatch):
+    from app.api.rate_limit import get_client_ip
+    from starlette.requests import Request
+
+    monkeypatch.setenv("TRUSTED_PROXY_COUNT", "0")
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/",
+        "raw_path": b"/",
+        "query_string": b"",
+        "headers": [(b"x-forwarded-for", b"203.0.113.9, 10.0.0.1")],
+        "client": ("192.0.2.1", 12345),
+        "server": ("test", 80),
+    }
+    request = Request(scope)
+    assert get_client_ip(request) == "192.0.2.1"
+
+    # N=1 → rightmost entry (address observed by the nearest trusted proxy).
+    monkeypatch.setenv("TRUSTED_PROXY_COUNT", "1")
+    assert get_client_ip(request) == "10.0.0.1"
+
+    # N=2 → second from the right.
+    monkeypatch.setenv("TRUSTED_PROXY_COUNT", "2")
+    assert get_client_ip(request) == "203.0.113.9"

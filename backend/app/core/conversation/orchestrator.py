@@ -101,6 +101,7 @@ class ConversationOrchestrator:
         *,
         user_text: str | None = None,
         nlu_result: NluResult | None = None,
+        context: SessionContext | None = None,
         merged_context: SessionContext | None = None,
         session_load_ms: float = 0.0,
         nlu_ms: float = 0.0,
@@ -112,9 +113,11 @@ class ConversationOrchestrator:
             and nlu_result is not None
             and merged_context is not None
         ):
-            context = self._load_context(session_id)
+            resolved_context = (
+                context if context is not None else self._load_context(session_id)
+            )
             decided = _DecidedTurn(
-                context=context,
+                context=resolved_context,
                 merged_context=merged_context,
                 user_text=user_text,
                 nlu_result=nlu_result,

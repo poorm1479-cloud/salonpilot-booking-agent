@@ -6,6 +6,7 @@ import pytest
 
 from tests.conftest import integration
 
+from app.core.business_hours import BUSINESS_CLOSE, BUSINESS_OPEN
 from app.db.booking_repository import BookingRepository, SlotConflictError
 from app.db.booking_time import booking_window_to_utc
 
@@ -45,6 +46,7 @@ def test_find_available_slots_returns_candidates(
         target,
         staff.name,
         tz,
+        (BUSINESS_OPEN, BUSINESS_CLOSE),
     )
     assert slots
     assert all(slot.date == booking_tenant["future_date"] for slot in slots)

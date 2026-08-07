@@ -8,7 +8,8 @@ from app.db.booking_repository import BookingRepository
 
 logger = logging.getLogger(__name__)
 
-# TODO: If a tenant changes timezone, this cache can become stale.
+# There is currently no tenant timezone update API path; this cache is only
+# cleared explicitly in tests (or on process restart).
 _tenant_timezone_cache: dict[str, str | None] = {}
 
 

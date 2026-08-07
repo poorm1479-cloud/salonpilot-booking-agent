@@ -36,15 +36,22 @@ def _memory_session_store_for_unit_tests(monkeypatch: pytest.MonkeyPatch) -> Gen
     """Keep TestClient and unit tests on in-memory sessions unless a test opts out."""
     monkeypatch.setenv("SESSION_STORE_BACKEND", "memory")
     from app import dependencies
+    from app.db.tenant_static_cache import clear_tenant_static_caches
     from app.db.tenant_timezone_cache import clear_tenant_timezone_cache
 
     clear_tenant_timezone_cache()
+    clear_tenant_static_caches()
     dependencies.get_session_manager.cache_clear()
     dependencies.get_conversation_orchestrator.cache_clear()
+    dependencies.get_tenant_repository.cache_clear()
+    dependencies.get_twilio_number_service.cache_clear()
     yield
     clear_tenant_timezone_cache()
+    clear_tenant_static_caches()
     dependencies.get_session_manager.cache_clear()
     dependencies.get_conversation_orchestrator.cache_clear()
+    dependencies.get_tenant_repository.cache_clear()
+    dependencies.get_twilio_number_service.cache_clear()
 
 
 @pytest.fixture(scope="session")

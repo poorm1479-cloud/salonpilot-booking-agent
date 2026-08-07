@@ -1,13 +1,12 @@
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from postgrest.exceptions import APIError
 from supabase import Client
 
-from app.core.business_hours import BUSINESS_CLOSE, BUSINESS_OPEN
 from app.db.booking_time import _timezone, local_day_bounds_utc
 from app.db.supabase_client import get_supabase_client
 
@@ -24,11 +23,20 @@ class BookingNotFoundError(Exception):
     """Raised when a booking row is missing for the given tenant."""
 
 
+# TODO: services.price column is now unused; drop in a future migration once confirmed safe
+
+
 @dataclass(frozen=True)
 class ServiceRecord:
     id: str
     name: str
     duration_minutes: int
+    # deprecated — use price_min/price_max instead
+    price: float | None = None
+    price_min: float | None = None
+    price_max: float | None = None
+    price_unit: str | None = None
+    requires_consultation: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,45 +93,81 @@ class BookingRepository:
             raise ValueError(f"Tenant not found: {tenant_id}")
         return str(row["timezone"])
 
+    def get_tenant_business_hours(self, tenant_id: str) -> dict | None:
+        """Return tenants.business_hours JSONB, or None if unset / tenant missing."""
+        from app.db.tenant_static_cache import get_cached_business_hours
+
+        def _load() -> dict | None:
+            response = (
+                self._client.table("tenants")
+                .select("business_hours")
+                .eq("id", tenant_id)
+                .maybe_single()
+                .execute()
+            )
+            row = _maybe_single_data(response)
+            if not row:
+                return None
+            hours = row.get("business_hours")
+            if hours is None or hours == {}:
+                return None
+            if not isinstance(hours, dict):
+                return None
+            return hours
+
+        return get_cached_business_hours(tenant_id, _load)
+
     def find_service_by_name(self, tenant_id: str, name: str) -> ServiceRecord | None:
         trimmed = name.strip()
         if not trimmed:
             return None
+        from app.db.tenant_static_cache import get_cached_tenant_services
+
+        services = get_cached_tenant_services(
+            tenant_id,
+            lambda: self._load_active_services(tenant_id),
+        )
+        needle = trimmed.casefold()
+        for service in services:
+            if service.name.casefold() == needle:
+                return service
+        return None
+
+    def _load_active_services(self, tenant_id: str) -> list[ServiceRecord]:
         response = (
             self._client.table("services")
-            .select("id, name, duration_minutes")
+            .select(
+                "id, name, duration_minutes, price, price_min, price_max, "
+                "price_unit, requires_consultation"
+            )
             .eq("tenant_id", tenant_id)
             .eq("is_active", True)
-            .ilike("name", trimmed)
-            .limit(1)
             .execute()
         )
         rows = response.data or []
-        if not rows:
-            return None
-        row = rows[0]
-        return ServiceRecord(
-            id=str(row["id"]),
-            name=str(row["name"]),
-            duration_minutes=int(row["duration_minutes"]),
-        )
+        return [_service_from_row(row) for row in rows]
 
     def get_default_staff(self, tenant_id: str) -> StaffRecord | None:
         # TODO: once multi-stylist tenants are supported, resolve via booking.staff text match
         # or customers.primary_staff_id instead of assuming a single row.
-        response = (
-            self._client.table("staff")
-            .select("id, name")
-            .eq("tenant_id", tenant_id)
-            .eq("is_active", True)
-            .limit(1)
-            .execute()
-        )
-        rows = response.data or []
-        if not rows:
-            return None
-        row = rows[0]
-        return StaffRecord(id=str(row["id"]), name=str(row["name"]))
+        from app.db.tenant_static_cache import get_cached_default_staff
+
+        def _load() -> StaffRecord | None:
+            response = (
+                self._client.table("staff")
+                .select("id, name")
+                .eq("tenant_id", tenant_id)
+                .eq("is_active", True)
+                .limit(1)
+                .execute()
+            )
+            rows = response.data or []
+            if not rows:
+                return None
+            row = rows[0]
+            return StaffRecord(id=str(row["id"]), name=str(row["name"]))
+
+        return get_cached_default_staff(tenant_id, _load)
 
     def find_customer(self, tenant_id: str, phone: str) -> CustomerRecord | None:
         trimmed = phone.strip()
@@ -202,8 +246,12 @@ class BookingRepository:
         target_date: date,
         staff_display_name: str,
         timezone_name: str,
+        day_hours: tuple[time, time] | None,
     ) -> list[SlotCandidate]:
-        # TODO: per-tenant open/close — global defaults live in app/core/business_hours.py.
+        if day_hours is None:
+            return []
+
+        open_time, close_time = day_hours
         day_start_utc, day_end_utc = local_day_bounds_utc(target_date, timezone_name)
         tz = _timezone(timezone_name)
 
@@ -228,22 +276,16 @@ class BookingRepository:
             )
 
         candidates: list[SlotCandidate] = []
-        slot_start_local = datetime.combine(target_date, BUSINESS_OPEN, tzinfo=tz)
-        close_local = datetime.combine(target_date, BUSINESS_CLOSE, tzinfo=tz)
+        slot_start_local = datetime.combine(target_date, open_time, tzinfo=tz)
+        close_local = datetime.combine(target_date, close_time, tzinfo=tz)
         step = timedelta(minutes=SLOT_GRANULARITY_MINUTES)
         duration = timedelta(minutes=service_duration_minutes)
 
-        total_window_slots = 0
-        slots_blocked_by_busy = 0
-
         while slot_start_local + duration <= close_local:
-            total_window_slots += 1
             slot_end_local = slot_start_local + duration
             start_utc = slot_start_local.astimezone(timezone.utc)
             end_utc = slot_end_local.astimezone(timezone.utc)
-            if _overlaps_any(start_utc, end_utc, busy):
-                slots_blocked_by_busy += 1
-            else:
+            if not _overlaps_any(start_utc, end_utc, busy):
                 candidates.append(
                     SlotCandidate(
                         date=target_date.isoformat(),
@@ -345,7 +387,10 @@ class BookingRepository:
     ) -> ServiceRecord | None:
         response = (
             self._client.table("services")
-            .select("id, name, duration_minutes")
+            .select(
+                "id, name, duration_minutes, price, price_min, price_max, "
+                "price_unit, requires_consultation"
+            )
             .eq("tenant_id", tenant_id)
             .eq("id", service_id)
             .maybe_single()
@@ -354,11 +399,29 @@ class BookingRepository:
         row = _maybe_single_data(response)
         if not row:
             return None
-        return ServiceRecord(
-            id=str(row["id"]),
-            name=str(row["name"]),
-            duration_minutes=int(row["duration_minutes"]),
+        return _service_from_row(row)
+
+    def get_services_by_ids(
+        self,
+        tenant_id: str,
+        service_ids: list[str],
+    ) -> dict[str, ServiceRecord]:
+        """Fetch multiple services in one query; return id -> ServiceRecord."""
+        unique_ids = list(dict.fromkeys(service_ids))
+        if not unique_ids:
+            return {}
+        response = (
+            self._client.table("services")
+            .select(
+                "id, name, duration_minutes, price, price_min, price_max, "
+                "price_unit, requires_consultation"
+            )
+            .eq("tenant_id", tenant_id)
+            .in_("id", unique_ids)
+            .execute()
         )
+        rows = response.data or []
+        return {str(row["id"]): _service_from_row(row) for row in rows}
 
     def cancel_booking(self, tenant_id: str, booking_id: str) -> BookingRecord:
         response = (
@@ -383,6 +446,26 @@ def _maybe_single_data(response: object) -> dict[str, Any] | None:
     if isinstance(data, dict):
         return data
     return None
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
+def _service_from_row(row: dict[str, Any]) -> ServiceRecord:
+    return ServiceRecord(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        duration_minutes=int(row["duration_minutes"]),
+        # deprecated — use price_min/price_max instead
+        price=_optional_float(row.get("price")),
+        price_min=_optional_float(row.get("price_min")),
+        price_max=_optional_float(row.get("price_max")),
+        price_unit=str(row["price_unit"]) if row.get("price_unit") is not None else None,
+        requires_consultation=bool(row.get("requires_consultation") or False),
+    )
 
 
 def _booking_from_row(row: dict[str, Any]) -> BookingRecord:

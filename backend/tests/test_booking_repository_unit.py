@@ -1,0 +1,99 @@
+"""Unit tests for BookingRepository.find_available_slots day_hours handling."""
+
+from datetime import date, time
+from unittest.mock import MagicMock
+
+from app.db.booking_repository import BookingRepository
+
+
+def _repo_with_empty_bookings() -> BookingRepository:
+    client = MagicMock()
+    empty = MagicMock()
+    empty.data = []
+    (
+        client.table.return_value.select.return_value.eq.return_value.eq.return_value.in_.return_value.lt.return_value.gt.return_value.execute
+    ).return_value = empty
+    return BookingRepository(client)
+
+
+def test_find_available_slots_closed_day_returns_empty():
+    repo = _repo_with_empty_bookings()
+    slots = repo.find_available_slots(
+        "tenant-1",
+        "staff-1",
+        60,
+        date(2026, 8, 5),
+        "Alex",
+        "UTC",
+        None,
+    )
+    assert slots == []
+    repo._client.table.assert_not_called()
+
+
+def test_find_available_slots_custom_day_hours_narrows_window():
+    repo = _repo_with_empty_bookings()
+    slots = repo.find_available_slots(
+        "tenant-1",
+        "staff-1",
+        60,
+        date(2026, 8, 5),
+        "Alex",
+        "UTC",
+        (time(10, 0), time(12, 0)),
+    )
+    times = [slot.time for slot in slots]
+    # 60-minute service, 30-min granularity, window 10:00–12:00 → starts at 10:00, 10:30, 11:00
+    assert times == ["10:00", "10:30", "11:00"]
+    assert all(slot.staff == "Alex" for slot in slots)
+    assert all(slot.date == "2026-08-05" for slot in slots)
+
+
+def test_get_services_by_ids_empty_skips_query():
+    client = MagicMock()
+    repo = BookingRepository(client)
+    assert repo.get_services_by_ids("tenant-1", []) == {}
+    client.table.assert_not_called()
+
+
+def test_get_services_by_ids_batches_and_dedupes():
+    client = MagicMock()
+    result = MagicMock()
+    result.data = [
+        {
+            "id": "svc-1",
+            "name": "Haircut",
+            "duration_minutes": 60,
+            "price": None,
+            "price_min": 30.0,
+            "price_max": 50.0,
+            "price_unit": "from",
+            "requires_consultation": False,
+        },
+        {
+            "id": "svc-2",
+            "name": "Color",
+            "duration_minutes": 90,
+            "price": None,
+            "price_min": 80.0,
+            "price_max": 120.0,
+            "price_unit": "range",
+            "requires_consultation": False,
+        },
+    ]
+    (
+        client.table.return_value.select.return_value.eq.return_value.in_.return_value.execute
+    ).return_value = result
+    repo = BookingRepository(client)
+
+    services = repo.get_services_by_ids(
+        "tenant-1",
+        ["svc-1", "svc-2", "svc-1"],
+    )
+
+    assert set(services) == {"svc-1", "svc-2"}
+    assert services["svc-1"].name == "Haircut"
+    assert services["svc-2"].name == "Color"
+    client.table.assert_called_once_with("services")
+    in_call = client.table.return_value.select.return_value.eq.return_value.in_
+    in_call.assert_called_once_with("id", ["svc-1", "svc-2"])

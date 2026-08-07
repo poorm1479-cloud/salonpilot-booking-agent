@@ -1,12 +1,13 @@
 import logging
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, tzinfo
 from typing import Any
 
 from zoneinfo import ZoneInfo
 
-from app.core.business_hours import CLOSE_HOUR, OPEN_HOUR
+from app.core.business_hours import CLOSE_HOUR, OPEN_HOUR, resolve_day_hours
 from app.core.session_manager.context import SessionContext
+from app.services.service_price_formatting import format_service_price
 from app.db.booking_repository import (
     BookingNotFoundError,
     BookingRepository,
@@ -31,6 +32,7 @@ _BOOKING_COMMANDS = frozenset(
         ActionEnum.CREATE_BOOKING,
         ActionEnum.FIND_CANCELABLE_BOOKING,
         ActionEnum.CANCEL_BOOKING,
+        ActionEnum.LOOKUP_SERVICE_PRICE,
     }
 )
 
@@ -57,6 +59,8 @@ class BookingAction:
                 result = self.create_booking(context)
             elif command_type == ActionEnum.FIND_CANCELABLE_BOOKING:
                 result = self.find_cancelable_booking_for_confirmation(context)
+            elif command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
+                result = self.lookup_service_price(context)
             else:
                 booking_id = context.state.pending_cancel_booking_id
                 result = self.cancel_booking(context, booking_id)
@@ -99,10 +103,13 @@ class BookingAction:
         booking = context.state.booking
         self._validate_booking_for_search(booking)
         tenant_id = self._require_tenant_id(context)
+        timezone = self._require_tenant_timezone(tenant_id)
+        self._validate_date_not_past(booking, timezone)
         service = self._resolve_service(tenant_id, booking)
         staff = self._resolve_staff(tenant_id)
         target_date = self._parse_booking_date(booking)
-        timezone = self._require_tenant_timezone(tenant_id)
+        business_hours = self._repository.get_tenant_business_hours(tenant_id)
+        day_hours = resolve_day_hours(business_hours, target_date)
         slots = self._repository.find_available_slots(
             tenant_id,
             staff.id,
@@ -110,8 +117,14 @@ class BookingAction:
             target_date,
             staff.name,
             timezone,
+            day_hours,
         )
         if not slots:
+            if day_hours is None:
+                raise ActionExecutionError(
+                    "Salon is closed on this day",
+                    error_code=ActionErrorCode.UNAVAILABLE,
+                )
             raise ActionExecutionError(
                 "No slots returned",
                 error_code=ActionErrorCode.VALIDATION_FAILED,
@@ -126,10 +139,11 @@ class BookingAction:
         booking = context.state.booking
         self._validate_booking_for_create(booking)
         tenant_id = self._require_tenant_id(context)
+        timezone = self._require_tenant_timezone(tenant_id)
+        self._validate_date_not_past(booking, timezone)
         service = self._resolve_service(tenant_id, booking)
         staff = self._resolve_staff(tenant_id)
         customer = self._resolve_customer_for_create(context)
-        timezone = self._require_tenant_timezone(tenant_id)
         start_time, end_time = booking_window_to_utc(
             booking.date or "",
             booking.time or "",
@@ -173,9 +187,14 @@ class BookingAction:
             customer.id,
             timezone_name,
         )
+        service_ids = list(dict.fromkeys(record.service_id for record in records))
+        services_by_id = self._repository.get_services_by_ids(
+            tenant_id,
+            service_ids,
+        )
         bookings: list[dict[str, str]] = []
         for record in records:
-            service = self._repository.get_service_by_id(tenant_id, record.service_id)
+            service = services_by_id.get(record.service_id)
             service_name = service.name if service is not None else "appointment"
             bookings.append(
                 {
@@ -229,22 +248,31 @@ class BookingAction:
             "time": booking.time,
         }
 
+    def lookup_service_price(self, context: SessionContext) -> dict[str, str]:
+        booking = context.state.booking
+        tenant_id = self._require_tenant_id(context)
+        service = self._resolve_service(tenant_id, booking)
+        return {
+            "service": service.name,
+            "price_text": format_service_price(service),
+            "duration_minutes": str(service.duration_minutes),
+        }
+
     @staticmethod
-    def _format_booking_local_date(start_time: datetime, timezone_name: str) -> str:
+    def _resolve_tzinfo(timezone_name: str) -> tzinfo:
         normalized = timezone_name.strip()
         if normalized in {"UTC", "Etc/UTC", "Z"}:
-            local = start_time.astimezone(timezone.utc)
-        else:
-            local = start_time.astimezone(ZoneInfo(normalized))
+            return timezone.utc
+        return ZoneInfo(normalized)
+
+    @staticmethod
+    def _format_booking_local_date(start_time: datetime, timezone_name: str) -> str:
+        local = start_time.astimezone(BookingAction._resolve_tzinfo(timezone_name))
         return local.strftime("%Y-%m-%d")
 
     @staticmethod
     def _format_booking_local_time(start_time: datetime, timezone_name: str) -> str:
-        normalized = timezone_name.strip()
-        if normalized in {"UTC", "Etc/UTC", "Z"}:
-            local = start_time.astimezone(timezone.utc)
-        else:
-            local = start_time.astimezone(ZoneInfo(normalized))
+        local = start_time.astimezone(BookingAction._resolve_tzinfo(timezone_name))
         return local.strftime("%H:%M")
 
     def _resolve_service(self, tenant_id: str, booking: BookingState):
@@ -345,7 +373,6 @@ class BookingAction:
             date=True,
             time=True,
         )
-        BookingAction._validate_date_not_past(booking)
         BookingAction._validate_time_window(booking)
 
     @staticmethod
@@ -356,7 +383,6 @@ class BookingAction:
             date=True,
             time=True,
         )
-        BookingAction._validate_date_not_past(booking)
         BookingAction._validate_time_window(booking)
 
     @staticmethod
@@ -383,7 +409,7 @@ class BookingAction:
                 )
 
     @staticmethod
-    def _validate_date_not_past(booking: BookingState) -> None:
+    def _validate_date_not_past(booking: BookingState, timezone_name: str) -> None:
         raw = booking.date
         if raw is None:
             return
@@ -395,7 +421,8 @@ class BookingAction:
                 error_code=ActionErrorCode.VALIDATION_FAILED,
                 invalid_field="date",
             ) from exc
-        if parsed < date.today():
+        today = datetime.now(BookingAction._resolve_tzinfo(timezone_name)).date()
+        if parsed < today:
             raise ActionExecutionError(
                 "Date is in the past",
                 error_code=ActionErrorCode.VALIDATION_FAILED,

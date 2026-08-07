@@ -333,3 +333,86 @@ def test_adapter_requires_duration() -> None:
     assert isinstance(created, ServiceCreate)
     assert created.duration_minutes == 45
     assert created.source.value == "ai_extracted"
+
+
+def test_service_create_rejects_negative_price() -> None:
+    with pytest.raises(Exception) as exc_info:
+        ServiceCreate(name="Cut", duration_minutes=45, price_min=-10)
+    assert "price_min" in str(exc_info.value).lower() or "greater" in str(
+        exc_info.value
+    ).lower()
+
+
+def test_service_create_rejects_inverted_price_range() -> None:
+    with pytest.raises(Exception, match="price_min must not exceed price_max"):
+        ServiceCreate(
+            name="Cut",
+            duration_minutes=45,
+            price_min=65,
+            price_max=45,
+        )
+
+
+def test_service_create_rejects_overlong_name() -> None:
+    with pytest.raises(Exception):
+        ServiceCreate(name="A" * 201, duration_minutes=45)
+
+
+def test_service_create_rejects_overlong_category() -> None:
+    with pytest.raises(Exception):
+        ServiceCreate(name="Cut", duration_minutes=45, category="C" * 101)
+
+
+def test_service_create_rejects_duration_over_1440() -> None:
+    with pytest.raises(Exception):
+        ServiceCreate(name="Cut", duration_minutes=1441)
+
+
+def test_service_create_rejects_overlong_included_item() -> None:
+    with pytest.raises(Exception, match="included_items"):
+        ServiceCreate(
+            name="Package",
+            duration_minutes=90,
+            included_items=["x" * 201],
+        )
+
+
+def test_bulk_rejects_negative_price(fake_repo: _FakeTenantRepository) -> None:
+    response = client.post(
+        "/tenants/tenant-1/services/bulk",
+        headers=_auth_headers(),
+        json={
+            "services": [
+                {
+                    "name": "Cut",
+                    "duration_minutes": 45,
+                    "price_min": -10,
+                }
+            ],
+            "amenities": [],
+        },
+    )
+    assert response.status_code == 422
+    assert fake_repo.replace_calls == []
+
+
+def test_bulk_rejects_inverted_price_range(
+    fake_repo: _FakeTenantRepository,
+) -> None:
+    response = client.post(
+        "/tenants/tenant-1/services/bulk",
+        headers=_auth_headers(),
+        json={
+            "services": [
+                {
+                    "name": "Balayage",
+                    "duration_minutes": 120,
+                    "price_min": 65,
+                    "price_max": 45,
+                }
+            ],
+            "amenities": [],
+        },
+    )
+    assert response.status_code == 422
+    assert fake_repo.replace_calls == []

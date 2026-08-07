@@ -47,6 +47,113 @@ def test_unknown_service_type_coerced_to_core() -> None:
     assert item.service_type == "core"
 
 
+def test_negative_prices_coerced_to_none(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING"):
+        item = ServiceCatalogItem.model_validate(
+            {
+                "name": "Odd Cut",
+                "price_min": -10,
+                "price_max": -5,
+            }
+        )
+    assert item.price_min is None
+    assert item.price_max is None
+    assert any("price_min" in record.message for record in caplog.records)
+    assert any("price_max" in record.message for record in caplog.records)
+
+
+def test_inverted_price_range_nulled(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING"):
+        item = ServiceCatalogItem.model_validate(
+            {
+                "name": "Balayage",
+                "price_min": 65,
+                "price_max": 45,
+            }
+        )
+    assert item.price_min is None
+    assert item.price_max is None
+    assert any("inverted" in record.message for record in caplog.records)
+
+
+def test_name_truncated_to_200(caplog: pytest.LogCaptureFixture) -> None:
+    long_name = "A" * 250
+    with caplog.at_level("WARNING"):
+        item = ServiceCatalogItem.model_validate({"name": long_name})
+    assert len(item.name) == 200
+    assert item.name == "A" * 200
+    assert any("truncated" in record.message for record in caplog.records)
+
+
+def test_blank_name_allowed_with_warning(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING"):
+        item = ServiceCatalogItem.model_validate({"name": "   "})
+    assert item.name == ""
+    assert any("empty string" in record.message for record in caplog.records)
+
+
+def test_duration_min_out_of_range_coerced_to_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        too_low = ServiceCatalogItem.model_validate(
+            {"name": "Flash", "duration_min": 0}
+        )
+        too_high = ServiceCatalogItem.model_validate(
+            {"name": "Marathon", "duration_min": 1441}
+        )
+    assert too_low.duration_min is None
+    assert too_high.duration_min is None
+    assert any("duration_min" in record.message for record in caplog.records)
+
+
+def test_included_items_truncated_to_50(caplog: pytest.LogCaptureFixture) -> None:
+    items = [f"item-{i}" for i in range(60)]
+    with caplog.at_level("WARNING"):
+        item = ServiceCatalogItem.model_validate(
+            {"name": "Package", "included_items": items}
+        )
+    assert item.included_items is not None
+    assert len(item.included_items) == 50
+    assert any("included_items length" in record.message for record in caplog.records)
+
+
+def test_category_and_source_page_truncated(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        item = ServiceCatalogItem.model_validate(
+            {
+                "name": "Cut",
+                "category": "C" * 150,
+                "source_page": "https://example.com/" + ("p" * 500),
+            }
+        )
+    assert len(item.category) == 100
+    assert item.source_page is not None
+    assert len(item.source_page) == 500
+
+
+def test_coerced_catalog_item_maps_to_service_create() -> None:
+    """Path via service_catalog_item_to_service_create after draft coercion."""
+    from app.schemas.services import service_catalog_item_to_service_create
+
+    item = ServiceCatalogItem.model_validate(
+        {
+            "name": "  Cut  ",
+            "price_min": -20,
+            "price_max": 40,
+            "duration_min": 45,
+            "category": "Hair",
+        }
+    )
+    created = service_catalog_item_to_service_create(item)
+    assert created.name == "Cut"
+    assert created.price_min is None
+    assert created.price_max == 40
+    assert created.duration_minutes == 45
+
+
 def test_catalog_to_salon_profile_moves_amenities_and_keeps_package_items() -> None:
     catalog = ServiceCatalog(
         items=[

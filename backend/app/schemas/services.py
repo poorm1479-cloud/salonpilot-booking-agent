@@ -8,9 +8,15 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.onboarding import ServiceCatalogItem
+
+_NAME_MAX_LEN = 200
+_CATEGORY_MAX_LEN = 100
+_INCLUDED_ITEM_MAX_LEN = 200
+_INCLUDED_ITEMS_MAX_COUNT = 50
+_DURATION_MAX = 1440
 
 
 class ServiceType(StrEnum):
@@ -36,14 +42,14 @@ class PriceUnit(StrEnum):
 class ServiceCreate(BaseModel):
     """Confirmed service payload for bulk save (duration required)."""
 
-    name: str = Field(min_length=1)
-    duration_minutes: int = Field(gt=0)
-    category: str = "General"
+    name: str = Field(min_length=1, max_length=_NAME_MAX_LEN)
+    duration_minutes: int = Field(gt=0, le=_DURATION_MAX)
+    category: str = Field(default="General", max_length=_CATEGORY_MAX_LEN)
     # deprecated — use price_min/price_max instead
     # Dual-written for RPC/legacy column compatibility until services.price is dropped.
     price: float | None = None
-    price_min: float | None = None
-    price_max: float | None = None
+    price_min: float | None = Field(default=None, ge=0)
+    price_max: float | None = Field(default=None, ge=0)
     price_unit: PriceUnit | None = None
     service_type: ServiceType = ServiceType.core
     requires_consultation: bool = False
@@ -58,6 +64,32 @@ class ServiceCreate(BaseModel):
         if not trimmed:
             raise ValueError("name must not be blank")
         return trimmed
+
+    @field_validator("included_items")
+    @classmethod
+    def validate_included_items(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if len(value) > _INCLUDED_ITEMS_MAX_COUNT:
+            raise ValueError(
+                f"included_items must contain at most {_INCLUDED_ITEMS_MAX_COUNT} items"
+            )
+        for entry in value:
+            if len(entry) > _INCLUDED_ITEM_MAX_LEN:
+                raise ValueError(
+                    f"included_items entries must be at most {_INCLUDED_ITEM_MAX_LEN} characters"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def validate_price_range(self) -> ServiceCreate:
+        if (
+            self.price_min is not None
+            and self.price_max is not None
+            and self.price_min > self.price_max
+        ):
+            raise ValueError("price_min must not exceed price_max")
+        return self
 
 
 class ServiceOut(BaseModel):

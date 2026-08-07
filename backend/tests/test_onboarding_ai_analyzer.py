@@ -565,3 +565,62 @@ async def test_complete_json_raises_on_invalid_non_truncated_json(
 
     assert catalog.items == []
     assert any("failed" in warning.lower() for warning in catalog.warnings)
+
+
+@pytest.mark.asyncio
+async def test_malicious_llm_prices_coerced_without_raising(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hostile/odd LLM output must coerce, not kill the enrichment path."""
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    payload = {
+        "items": [
+            {
+                "category": "Hair",
+                "name": "Evil Cut " + ("X" * 250),
+                "price_min": -99,
+                "price_max": 10,
+                "price_unit": "fixed",
+                "duration_min": 99999,
+                "service_type": "core",
+                "requires_consultation": False,
+                "included_items": [f"step-{i}" for i in range(55)],
+            },
+            {
+                "category": "Color",
+                "name": "Inverted Range",
+                "price_min": 80,
+                "price_max": 40,
+                "price_unit": "range",
+                "duration_min": 60,
+                "service_type": "core",
+                "requires_consultation": False,
+                "included_items": None,
+            },
+        ],
+        "description": None,
+        "extraction_confidence": "medium",
+        "pages_used": [],
+        "warnings": [],
+    }
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(return_value=_completion(payload))
+    with patch(
+        "app.services.onboarding_ai_analyzer.AsyncOpenAI",
+        return_value=client,
+    ):
+        catalog = await extract_service_catalog("attacker-controlled website text")
+
+    assert len(catalog.items) == 2
+    evil = catalog.items[0]
+    assert evil.price_min is None
+    assert evil.price_max == 10
+    assert evil.duration_min is None
+    assert len(evil.name) == 200
+    assert evil.included_items is not None
+    assert len(evil.included_items) == 50
+
+    inverted = catalog.items[1]
+    assert inverted.price_min is None
+    assert inverted.price_max is None
+    assert inverted.duration_min == 60

@@ -4,13 +4,10 @@ from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
     booking_from_offered_slot_id,
     has_date,
-    has_explicit_human_request,
     has_service,
     has_time,
     is_ready_to_create_booking,
     merged_booking,
-    phone_confirmation_no,
-    phone_confirmation_yes,
     resolve_offered_slot_selection,
 )
 from app.core.decision_engine.policy.phone_confirmation import PhoneConfirmationFlow
@@ -155,22 +152,16 @@ class BookingFlow:
         *,
         user_text: str = "",
     ) -> DecisionSummary:
-        if has_explicit_human_request(user_text):
-            return self._shared.from_rule(
-                ConversationRule.END_CONVERSATION,
-                "User explicitly requested human transfer",
-                context.state,
-            )
-
-        if phone_confirmation_yes(nlu_result):
-            return self._shared.from_rule(
+        return self._shared.decide_yes_no_gate(
+            nlu_result,
+            user_text,
+            context.state,
+            on_yes=lambda: self._shared.from_rule(
                 ConversationRule.CREATE_BOOKING,
                 "User confirmed booking details; creating booking",
                 context.state,
-            )
-
-        if phone_confirmation_no(nlu_result):
-            return DecisionSummary(
+            ),
+            on_no=lambda: DecisionSummary(
                 decision_type=DecisionType.ASK_MORE_INFO,
                 reason="User declined booking confirmation",
                 had_action=False,
@@ -179,13 +170,8 @@ class BookingFlow:
                 next_stage=StageEnum.COLLECTING_TIME,
                 clear_offered_slots=True,
                 clear_booking_field="time",
-            )
-
-        return DecisionSummary(
-            decision_type=DecisionType.ASK_MORE_INFO,
-            reason="Ambiguous booking confirmation response",
-            had_action=False,
-            action_command=None,
-            response_prompt=messages.confirm_booking_clarify_prompt(),
-            next_stage=StageEnum.CONFIRM_BOOKING,
+            ),
+            ambiguous_prompt=messages.confirm_booking_clarify_prompt(),
+            stay_stage=StageEnum.CONFIRM_BOOKING,
+            ambiguous_reason="Ambiguous booking confirmation response",
         )

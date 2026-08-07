@@ -7,8 +7,8 @@ from app.core.decision_engine.conditions import (
     has_explicit_cancel_request,
     has_explicit_human_request,
     is_awaiting_phone_confirmation,
-    phone_confirmation_no,
-    phone_confirmation_yes,
+    confirmation_no,
+    confirmation_yes,
 )
 from app.core.decision_engine.policy.shared import PolicyShared
 from app.core.decision_engine.rules import ConversationRule
@@ -82,7 +82,7 @@ class PhoneConfirmationFlow:
                 set_phone_confirmed=True,
             )
 
-        if phone_confirmation_yes(nlu_result):
+        if confirmation_yes(nlu_result):
             return self._shared.from_rule(
                 ConversationRule.CONFIRM_BOOKING,
                 "User confirmed phone number",
@@ -90,7 +90,7 @@ class PhoneConfirmationFlow:
                 set_phone_confirmed=True,
             )
 
-        if phone_confirmation_no(nlu_result):
+        if confirmation_no(nlu_result):
             return self._shared.from_rule(
                 ConversationRule.ASK_PHONE,
                 "User rejected phone number without replacement",

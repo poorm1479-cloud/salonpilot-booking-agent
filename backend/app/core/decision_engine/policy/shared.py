@@ -1,9 +1,14 @@
 """Shared helpers used across decision policy flows."""
 
+from collections.abc import Callable
+
 from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
+    confirmation_no,
+    confirmation_yes,
     has_confirmed_phone,
     has_date,
+    has_explicit_human_request,
     has_service,
     has_time,
     merge_customer,
@@ -30,6 +35,41 @@ STAGE_FOR_FIELD: dict[InvalidBookingField, StageEnum] = {
 
 
 class PolicyShared:
+    def decide_yes_no_gate(
+        self,
+        nlu_result: NluResult,
+        user_text: str,
+        merged_state: StateSnapshot,
+        *,
+        on_yes: Callable[[], DecisionSummary],
+        on_no: Callable[[], DecisionSummary],
+        ambiguous_prompt: str,
+        stay_stage: StageEnum,
+        ambiguous_reason: str,
+    ) -> DecisionSummary:
+        """Shared yes/no confirmation gate (CONFIRM_CANCEL, CONFIRM_BOOKING)."""
+        if has_explicit_human_request(user_text):
+            return self.from_rule(
+                ConversationRule.END_CONVERSATION,
+                "User explicitly requested human transfer",
+                merged_state,
+            )
+
+        if confirmation_yes(nlu_result):
+            return on_yes()
+
+        if confirmation_no(nlu_result):
+            return on_no()
+
+        return DecisionSummary(
+            decision_type=DecisionType.ASK_MORE_INFO,
+            reason=ambiguous_reason,
+            had_action=False,
+            action_command=None,
+            response_prompt=ambiguous_prompt,
+            next_stage=stay_stage,
+        )
+
     def from_rule(
         self,
         rule: ConversationRule,

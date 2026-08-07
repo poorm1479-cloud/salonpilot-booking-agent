@@ -1,11 +1,14 @@
 """Read-only checks against conversation state."""
 
 import re
+from typing import Literal
 
 from app.schemas.action import InvalidBookingField
 from app.schemas.enums.stage import StageEnum
 from app.schemas.nlu import EntityValue, NluResult
 from app.schemas.state import BookingState, CustomerState, StateSnapshot
+
+OfferedDictMatchMode = Literal["exact", "substring", "name_cascade"]
 
 
 def _entity_value(entity: EntityValue) -> str | None:
@@ -116,8 +119,20 @@ def is_awaiting_slot_selection(merged_state: StateSnapshot) -> bool:
     )
 
 
+def is_awaiting_offered_selection(
+    state: StateSnapshot,
+    offered: list,
+    *,
+    stage: StageEnum | None = None,
+) -> bool:
+    """True when an offered list is non-empty, optionally gated on stage."""
+    if stage is not None and state.stage != stage:
+        return False
+    return bool(offered)
+
+
 def is_awaiting_service_selection(merged_state: StateSnapshot) -> bool:
-    return bool(merged_state.offered_services)
+    return is_awaiting_offered_selection(merged_state, merged_state.offered_services)
 
 
 def is_awaiting_phone_confirmation(
@@ -134,7 +149,7 @@ def is_awaiting_phone_confirmation(
     return True
 
 
-def phone_confirmation_yes(nlu_result: NluResult) -> bool:
+def confirmation_yes(nlu_result: NluResult) -> bool:
     entity = nlu_result.entities.get("confirmation")
     if entity is None:
         return False
@@ -142,7 +157,7 @@ def phone_confirmation_yes(nlu_result: NluResult) -> bool:
     return value in {"yes", "y", "yeah", "yep", "correct", "right", "true"}
 
 
-def phone_confirmation_no(nlu_result: NluResult) -> bool:
+def confirmation_no(nlu_result: NluResult) -> bool:
     entity = nlu_result.entities.get("confirmation")
     if entity is None:
         return False
@@ -195,9 +210,10 @@ def is_awaiting_booking_confirmation(context_state: StateSnapshot) -> bool:
 
 
 def is_awaiting_cancel_selection(context_state: StateSnapshot) -> bool:
-    return (
-        context_state.stage == StageEnum.CONFIRM_CANCEL_SELECT
-        and bool(context_state.offered_cancel_bookings)
+    return is_awaiting_offered_selection(
+        context_state,
+        context_state.offered_cancel_bookings,
+        stage=StageEnum.CONFIRM_CANCEL_SELECT,
     )
 
 
@@ -403,14 +419,77 @@ def resolve_offered_slot_selection(
     return None
 
 
-def resolve_offered_cancel_booking_selection(
-    offered_bookings: list[dict[str, str]],
+def _unique_dict_field_match(
+    offered: list[dict[str, str]],
+    field: str,
+    needle: str,
+    mode: OfferedDictMatchMode,
+) -> dict[str, str] | None:
+    """Return the unique matching offered dict, or None if zero/ambiguous."""
+    if mode == "exact":
+        matches = [
+            item
+            for item in offered
+            if item.get(field, "").strip() == needle
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    if mode == "substring":
+        needle_l = needle.lower()
+        matches = [
+            item
+            for item in offered
+            if needle_l in item.get(field, "").strip().lower()
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    # name_cascade: exact → prefix → bidirectional partial (service selection).
+    needle_l = needle.lower()
+    exact_matches = [
+        item
+        for item in offered
+        if item.get(field, "").strip().lower() == needle_l
+    ]
+    if len(exact_matches) == 1:
+        return exact_matches[0]
+
+    # Prefer prefix matches so "men's" does not also hit "women's haircut".
+    prefix_matches = [
+        item
+        for item in offered
+        if item.get(field, "").strip().lower().startswith(needle_l)
+    ]
+    if len(prefix_matches) == 1:
+        return prefix_matches[0]
+
+    partial_matches = [
+        item
+        for item in offered
+        if needle_l in item.get(field, "").strip().lower()
+        or item.get(field, "").strip().lower() in needle_l
+    ]
+    if len(partial_matches) == 1:
+        return partial_matches[0]
+
+    return None
+
+
+def resolve_offered_dict_selection(
+    offered: list[dict[str, str]],
     nlu_result: NluResult,
     *,
     user_text: str = "",
+    text_matchers: list[tuple[str, str, OfferedDictMatchMode]],
+    also_match_utterance: bool = False,
 ) -> dict[str, str] | None:
-    """Return selected cancel booking dict, or None if no match."""
-    if not offered_bookings:
+    """Resolve a selection from an offered list of dicts.
+
+    text_matchers: (entity_key, candidate_field, match_mode) tried in order.
+    Each matcher is accepted only when it uniquely matches one candidate.
+    When also_match_utterance is True (service selection), entity needles and
+    the utterance are tried against the cascade matchers in that order.
+    """
+    if not offered:
         return None
 
     utterance = user_text.strip()
@@ -420,36 +499,62 @@ def resolve_offered_cancel_booking_selection(
         ).strip()
 
     ordinal = _ordinal_index(utterance)
-    if ordinal is not None and 0 <= ordinal < len(offered_bookings):
-        return offered_bookings[ordinal]
+    if ordinal is not None and 0 <= ordinal < len(offered):
+        return offered[ordinal]
 
-    date_entity = nlu_result.entities.get("date")
-    if date_entity is not None:
-        date_value = _entity_value(date_entity)
-        if date_value is not None:
-            normalized_date = date_value.strip()
-            date_matches = [
-                booking
-                for booking in offered_bookings
-                if booking.get("date", "").strip() == normalized_date
-            ]
-            if len(date_matches) == 1:
-                return date_matches[0]
+    if also_match_utterance:
+        needles: list[str] = []
+        for entity_key, _field, _mode in text_matchers:
+            entity = nlu_result.entities.get(entity_key)
+            if entity is None:
+                continue
+            value = _entity_value(entity)
+            if value is not None and value.strip():
+                needles.append(value.strip().lower())
+        if utterance:
+            needles.append(utterance.lower())
 
-    service_entity = nlu_result.entities.get("service")
-    if service_entity is not None:
-        service_value = _entity_value(service_entity)
-        if service_value is not None:
-            needle = service_value.strip().lower()
-            service_matches = [
-                booking
-                for booking in offered_bookings
-                if needle in booking.get("service", "").strip().lower()
-            ]
-            if len(service_matches) == 1:
-                return service_matches[0]
+        for needle in needles:
+            for _entity_key, field, mode in text_matchers:
+                matched = _unique_dict_field_match(offered, field, needle, mode)
+                if matched is not None:
+                    return matched
+        return None
+
+    for entity_key, field, mode in text_matchers:
+        entity = nlu_result.entities.get(entity_key)
+        if entity is None:
+            continue
+        value = _entity_value(entity)
+        if value is None:
+            continue
+        if mode == "exact":
+            needle = value.strip()
+        else:
+            needle = value.strip().lower()
+        matched = _unique_dict_field_match(offered, field, needle, mode)
+        if matched is not None:
+            return matched
 
     return None
+
+
+def resolve_offered_cancel_booking_selection(
+    offered_bookings: list[dict[str, str]],
+    nlu_result: NluResult,
+    *,
+    user_text: str = "",
+) -> dict[str, str] | None:
+    """Return selected cancel booking dict, or None if no match."""
+    return resolve_offered_dict_selection(
+        offered_bookings,
+        nlu_result,
+        user_text=user_text,
+        text_matchers=[
+            ("date", "date", "exact"),
+            ("service", "service", "substring"),
+        ],
+    )
 
 
 def resolve_offered_service_selection(
@@ -459,56 +564,13 @@ def resolve_offered_service_selection(
     user_text: str = "",
 ) -> dict[str, str] | None:
     """Return selected offered service dict, or None if no match."""
-    if not offered_services:
-        return None
-
-    utterance = user_text.strip()
-    if not utterance:
-        utterance = " ".join(
-            entity.raw_text for entity in nlu_result.entities.values()
-        ).strip()
-
-    ordinal = _ordinal_index(utterance)
-    if ordinal is not None and 0 <= ordinal < len(offered_services):
-        return offered_services[ordinal]
-
-    needles: list[str] = []
-    service_entity = nlu_result.entities.get("service")
-    if service_entity is not None:
-        service_value = _entity_value(service_entity)
-        if service_value is not None and service_value.strip():
-            needles.append(service_value.strip().lower())
-    if utterance:
-        needles.append(utterance.lower())
-
-    for needle in needles:
-        exact_matches = [
-            service
-            for service in offered_services
-            if service.get("name", "").strip().lower() == needle
-        ]
-        if len(exact_matches) == 1:
-            return exact_matches[0]
-
-        # Prefer prefix matches so "men's" does not also hit "women's haircut".
-        prefix_matches = [
-            service
-            for service in offered_services
-            if service.get("name", "").strip().lower().startswith(needle)
-        ]
-        if len(prefix_matches) == 1:
-            return prefix_matches[0]
-
-        partial_matches = [
-            service
-            for service in offered_services
-            if needle in service.get("name", "").strip().lower()
-            or service.get("name", "").strip().lower() in needle
-        ]
-        if len(partial_matches) == 1:
-            return partial_matches[0]
-
-    return None
+    return resolve_offered_dict_selection(
+        offered_services,
+        nlu_result,
+        user_text=user_text,
+        text_matchers=[("service", "name", "name_cascade")],
+        also_match_utterance=True,
+    )
 
 
 def booking_from_offered_slot_id(slot_id: str, booking: BookingState) -> BookingState:

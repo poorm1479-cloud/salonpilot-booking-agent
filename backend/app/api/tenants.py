@@ -16,6 +16,7 @@ from app.api.rate_limit import (
 from app.auth.dependencies import get_current_auth_user_id
 from app.db.places_client import PlaceLookupError, fetch_place_details
 from app.db.serpapi_client import PlaceSearchResult, SerpApiError, search_places
+from app.db.tenant_provisioning_lock import tenant_provisioning_lock
 from app.db.tenant_repository import (
     TenantCreationError,
     TenantNotFoundError,
@@ -119,27 +120,45 @@ def provision_tenant_phone_number(
     Returns the purchased E.164 number, or None if already provisioned.
     Raises PhoneNumberProvisioningError / TenantUpdateError / TenantNotFoundError.
     """
-    state = tenant_repository.get_tenant_provisioning_state(tenant_id)
-    if state is None:
-        raise TenantNotFoundError(f"Tenant not found: {tenant_id}")
-    if state.twilio_phone_number:
-        return None
+    with tenant_provisioning_lock(tenant_id):
+        state = tenant_repository.get_tenant_provisioning_state(tenant_id)
+        if state is None:
+            raise TenantNotFoundError(f"Tenant not found: {tenant_id}")
+        if state.twilio_phone_number:
+            return None
 
-    provisioned = twilio_number_service.search_and_purchase_number(
-        lat=lat,
-        lng=lng,
-        zip_code=zip_code,
-        salon_name=name,
-    )
-    if provisioned.was_test_reuse:
-        tenant_repository.release_twilio_phone_number(
-            provisioned.phone_number,
-            except_tenant_id=tenant_id,
+        provisioned = twilio_number_service.search_and_purchase_number(
+            lat=lat,
+            lng=lng,
+            zip_code=zip_code,
+            salon_name=name,
         )
-    tenant_repository.update_twilio_phone_number(
-        tenant_id, provisioned.phone_number
-    )
-    return provisioned.phone_number
+        if provisioned.was_test_reuse:
+            tenant_repository.release_twilio_phone_number(
+                provisioned.phone_number,
+                except_tenant_id=tenant_id,
+            )
+        claimed = tenant_repository.update_twilio_phone_number_if_unset(
+            tenant_id, provisioned.phone_number
+        )
+        if claimed:
+            return provisioned.phone_number
+
+        # Lost a race: another writer already stored a number. Release the
+        # orphaned purchase (never release a reused test number).
+        if not provisioned.was_test_reuse:
+            try:
+                twilio_number_service.release_number(provisioned.phone_number)
+            except PhoneNumberProvisioningError:
+                logger.exception(
+                    "Failed to release losing Twilio number %s for tenant_id=%s",
+                    provisioned.phone_number,
+                    tenant_id,
+                )
+        refreshed = tenant_repository.get_tenant_provisioning_state(tenant_id)
+        if refreshed and refreshed.twilio_phone_number:
+            return refreshed.twilio_phone_number
+        return None
 
 
 def _run_provision_tenant_phone_number_safe(

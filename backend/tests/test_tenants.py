@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import os
+import threading
 import uuid
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
+from app.api.tenants import provision_tenant_phone_number
 from app.auth.dependencies import get_current_auth_user_id
 from app.db.places_client import PlaceDetails, PlaceLookupError
 from app.db.tenant_repository import (
@@ -42,7 +44,9 @@ class _FakeTwilioNumberService:
         self.phone = phone
         self.was_test_reuse = was_test_reuse
         self.calls: list[dict] = []
+        self.released: list[str] = []
         self.error: Exception | None = None
+        self.release_error: Exception | None = None
 
     def search_and_purchase_number(self, **kwargs) -> ProvisionedPhoneNumber:
         self.calls.append(kwargs)
@@ -52,6 +56,11 @@ class _FakeTwilioNumberService:
             phone_number=self.phone,
             was_test_reuse=self.was_test_reuse,
         )
+
+    def release_number(self, phone_number: str) -> None:
+        self.released.append(phone_number)
+        if self.release_error is not None:
+            raise self.release_error
 
 
 class _FakeTenantRepository:
@@ -112,6 +121,15 @@ class _FakeTenantRepository:
             transfer_phone_number=state.transfer_phone_number,
             google_place_id=state.google_place_id,
         )
+
+    def update_twilio_phone_number_if_unset(
+        self, tenant_id: str, phone_number: str
+    ) -> bool:
+        state = self.provisioning.get(tenant_id)
+        if state is None or state.twilio_phone_number is not None:
+            return False
+        self.update_twilio_phone_number(tenant_id, phone_number)
+        return True
 
 
 def _override_deps(
@@ -806,6 +824,237 @@ def test_provision_phone_number_twilio_failure_returns_502():
     assert "no numbers" in response.json()["detail"]
     assert fake_repo.updated_phones == []
     assert fake_repo.released_phones == []
+
+
+def test_concurrent_provision_purchases_once():
+    """In-process lock serializes concurrent provision attempts for one tenant."""
+    fake_repo = _FakeTenantRepository()
+    tenant_id = "tenant-race-1"
+    fake_repo.provisioning[tenant_id] = TenantProvisioningState(
+        tenant_id=tenant_id,
+        name="Race Salon",
+        address="123 Main St, Chicago, IL 60601",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+
+    entered_purchase = threading.Event()
+    allow_finish = threading.Event()
+    call_count = 0
+    call_lock = threading.Lock()
+
+    class _GatedTwilio(_FakeTwilioNumberService):
+        def search_and_purchase_number(self, **kwargs) -> ProvisionedPhoneNumber:
+            nonlocal call_count
+            with call_lock:
+                call_count += 1
+            self.calls.append(kwargs)
+            entered_purchase.set()
+            assert allow_finish.wait(timeout=2.0)
+            return ProvisionedPhoneNumber(
+                phone_number=self.phone,
+                was_test_reuse=False,
+            )
+
+    fake_twilio = _GatedTwilio(phone="+13125550111")
+    results: list[str | None] = [None, None]
+    errors: list[BaseException | None] = [None, None]
+
+    def _run(index: int) -> None:
+        try:
+            results[index] = provision_tenant_phone_number(
+                tenant_id=tenant_id,
+                name="Race Salon",
+                lat=None,
+                lng=None,
+                zip_code="60601",
+                tenant_repository=fake_repo,
+                twilio_number_service=fake_twilio,
+            )
+        except BaseException as exc:  # pragma: no cover - unexpected
+            errors[index] = exc
+
+    first = threading.Thread(target=_run, args=(0,))
+    first.start()
+    assert entered_purchase.wait(timeout=2.0)
+
+    second = threading.Thread(target=_run, args=(1,))
+    second.start()
+    # Second thread should be blocked on the lock until the first finishes.
+    allow_finish.set()
+    first.join(timeout=2.0)
+    second.join(timeout=2.0)
+
+    assert errors == [None, None]
+    assert call_count == 1
+    assert len(fake_twilio.calls) == 1
+    assert set(results) == {None, "+13125550111"}
+    assert fake_repo.provisioning[tenant_id].twilio_phone_number == "+13125550111"
+    assert fake_twilio.released == []
+
+
+def test_conditional_update_race_releases_losing_number():
+    """DB backstop: when claim fails, release the orphaned purchased number."""
+    fake_repo = _FakeTenantRepository()
+    tenant_id = "tenant-race-2"
+    fake_repo.provisioning[tenant_id] = TenantProvisioningState(
+        tenant_id=tenant_id,
+        name="Backstop Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    # Pretend a winner already claimed a different number in the DB.
+    fake_repo.provisioning[tenant_id] = TenantProvisioningState(
+        tenant_id=tenant_id,
+        name="Backstop Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number="+13125550000",
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+
+    # Bypass the early "already set" check so we exercise the post-purchase path.
+    # Simulate: state looked unset, we purchased, then conditional update loses.
+    class _RaceRepo(_FakeTenantRepository):
+        def __init__(self) -> None:
+            super().__init__()
+            self.provisioning = fake_repo.provisioning
+            self._read_count = 0
+
+        def get_tenant_provisioning_state(
+            self, tid: str
+        ) -> TenantProvisioningState | None:
+            self._read_count += 1
+            state = self.provisioning.get(tid)
+            # First read inside the lock pretends the number is still unset so
+            # we proceed to purchase (simulating lock bypass / multi-instance).
+            if self._read_count == 1 and state is not None:
+                return TenantProvisioningState(
+                    tenant_id=state.tenant_id,
+                    name=state.name,
+                    address=state.address,
+                    timezone=state.timezone,
+                    twilio_phone_number=None,
+                    transfer_phone_number=state.transfer_phone_number,
+                    google_place_id=state.google_place_id,
+                )
+            return state
+
+        def update_twilio_phone_number_if_unset(
+            self, tid: str, phone_number: str
+        ) -> bool:
+            # Always fail the claim (winner already wrote +13125550000).
+            self.updated_phones.append((tid, phone_number))
+            self.phone_ops.append(("update_if_unset_miss", tid, phone_number))
+            return False
+
+    race_repo = _RaceRepo()
+    fake_twilio = _FakeTwilioNumberService(phone="+13125550999")
+
+    result = provision_tenant_phone_number(
+        tenant_id=tenant_id,
+        name="Backstop Salon",
+        lat=None,
+        lng=None,
+        zip_code=None,
+        tenant_repository=race_repo,
+        twilio_number_service=fake_twilio,
+    )
+
+    assert result == "+13125550000"
+    assert len(fake_twilio.calls) == 1
+    assert fake_twilio.released == ["+13125550999"]
+
+
+def test_conditional_update_race_does_not_release_test_reuse():
+    fake_repo = _FakeTenantRepository()
+    tenant_id = "tenant-race-3"
+    fake_repo.provisioning[tenant_id] = TenantProvisioningState(
+        tenant_id=tenant_id,
+        name="Reuse Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number="+15550001111",
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+
+    class _RaceRepo(_FakeTenantRepository):
+        def __init__(self) -> None:
+            super().__init__()
+            self.provisioning = fake_repo.provisioning
+            self._read_count = 0
+
+        def get_tenant_provisioning_state(
+            self, tid: str
+        ) -> TenantProvisioningState | None:
+            self._read_count += 1
+            state = self.provisioning.get(tid)
+            if self._read_count == 1 and state is not None:
+                return TenantProvisioningState(
+                    tenant_id=state.tenant_id,
+                    name=state.name,
+                    address=state.address,
+                    timezone=state.timezone,
+                    twilio_phone_number=None,
+                    transfer_phone_number=state.transfer_phone_number,
+                    google_place_id=state.google_place_id,
+                )
+            return state
+
+        def update_twilio_phone_number_if_unset(
+            self, tid: str, phone_number: str
+        ) -> bool:
+            return False
+
+        def release_twilio_phone_number(
+            self, phone_number: str, except_tenant_id: str
+        ) -> None:
+            self.released_phones.append((phone_number, except_tenant_id))
+
+    race_repo = _RaceRepo()
+    fake_twilio = _FakeTwilioNumberService(
+        phone="+15551234567",
+        was_test_reuse=True,
+    )
+
+    result = provision_tenant_phone_number(
+        tenant_id=tenant_id,
+        name="Reuse Salon",
+        lat=None,
+        lng=None,
+        zip_code=None,
+        tenant_repository=race_repo,
+        twilio_number_service=fake_twilio,
+    )
+
+    assert result == "+15550001111"
+    assert fake_twilio.released == []
+
+
+def test_update_twilio_phone_number_if_unset_returns_false_when_set():
+    client = MagicMock()
+    update_result = MagicMock()
+    update_result.data = []
+    (
+        client.table.return_value.update.return_value.eq.return_value.is_.return_value.execute
+    ).return_value = update_result
+
+    repo = TenantRepository(client)
+    asserted = repo.update_twilio_phone_number_if_unset("tenant-1", "+15551112222")
+    assert asserted is False
+    client.table.return_value.update.return_value.eq.assert_called_once_with(
+        "id", "tenant-1"
+    )
+    client.table.return_value.update.return_value.eq.return_value.is_.assert_called_once_with(
+        "twilio_phone_number", "null"
+    )
 
 
 @pytest.mark.integration

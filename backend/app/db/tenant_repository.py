@@ -174,6 +174,36 @@ class TenantRepository:
         invalidate_tenant_phone_cache_for_tenant(tenant_id)
         invalidate_tenant_phone_cache(phone_number)
 
+    def update_twilio_phone_number_if_unset(
+        self, tenant_id: str, phone_number: str
+    ) -> bool:
+        """Set twilio_phone_number only when currently null. Returns True if updated."""
+        from app.db.tenant_static_cache import (
+            invalidate_tenant_phone_cache,
+            invalidate_tenant_phone_cache_for_tenant,
+        )
+
+        try:
+            response = (
+                self._client.table("tenants")
+                .update({"twilio_phone_number": phone_number})
+                .eq("id", tenant_id)
+                .is_("twilio_phone_number", "null")
+                .execute()
+            )
+        except APIError as exc:
+            raise TenantUpdateError(
+                f"Failed to update twilio_phone_number: {exc}"
+            ) from exc
+
+        rows = response.data or []
+        if not rows:
+            return False
+
+        invalidate_tenant_phone_cache_for_tenant(tenant_id)
+        invalidate_tenant_phone_cache(phone_number)
+        return True
+
     def release_twilio_phone_number(
         self, phone_number: str, except_tenant_id: str
     ) -> None:

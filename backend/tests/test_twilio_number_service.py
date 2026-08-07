@@ -6,9 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from requests.exceptions import Timeout as RequestsTimeout
 from twilio.base.exceptions import TwilioRestException
 
 from app.db.twilio_number_service import (
+    _HTTP_TIMEOUT_SECONDS,
     PhoneNumberProvisioningError,
     TwilioNumberService,
     webhook_urls_from_public_base,
@@ -283,3 +285,86 @@ def test_test_phone_number_missing_owned_number_raises(
         )
 
     create.assert_not_called()
+
+
+def test_release_number_deletes_existing_resource(env_ready):
+    client = MagicMock()
+    existing = MagicMock()
+    client.incoming_phone_numbers.list.return_value = [existing]
+    service = TwilioNumberService(client=client)
+
+    service.release_number("+13125550100")
+
+    client.incoming_phone_numbers.list.assert_called_once_with(
+        phone_number="+13125550100",
+        limit=1,
+    )
+    existing.delete.assert_called_once_with()
+
+
+def test_release_number_missing_is_noop(env_ready):
+    client = MagicMock()
+    client.incoming_phone_numbers.list.return_value = []
+    service = TwilioNumberService(client=client)
+
+    service.release_number("+13125550100")
+
+    client.incoming_phone_numbers.list.assert_called_once_with(
+        phone_number="+13125550100",
+        limit=1,
+    )
+
+
+def test_release_number_twilio_error_wraps(env_ready):
+    client = MagicMock()
+    client.incoming_phone_numbers.list.side_effect = TwilioRestException(
+        status=500,
+        uri="/IncomingPhoneNumbers.json",
+        msg="boom",
+    )
+    service = TwilioNumberService(client=client)
+
+    with pytest.raises(PhoneNumberProvisioningError, match="release failed"):
+        service.release_number("+13125550100")
+
+
+def test_client_uses_http_timeout(env_ready):
+    service = TwilioNumberService()
+    with patch("app.db.twilio_number_service.Client") as client_cls:
+        with patch("app.db.twilio_number_service.TwilioHttpClient") as http_client_cls:
+            http_client = MagicMock()
+            http_client_cls.return_value = http_client
+            client_cls.return_value = MagicMock()
+
+            _ = service._client
+
+            http_client_cls.assert_called_once_with(timeout=_HTTP_TIMEOUT_SECONDS)
+            client_cls.assert_called_once_with(
+                "ACtest",
+                "token-test",
+                http_client=http_client,
+            )
+
+
+def test_search_and_purchase_wraps_http_timeout(env_ready):
+    service, local, create = _service_with_mock_client()
+    local.list.side_effect = RequestsTimeout("timed out")
+
+    with pytest.raises(PhoneNumberProvisioningError, match="provisioning failed"):
+        service.search_and_purchase_number(
+            lat=41.0,
+            lng=-87.0,
+            zip_code=None,
+            salon_name="Salon",
+        )
+
+    create.assert_not_called()
+
+
+def test_release_number_wraps_http_timeout(env_ready):
+    client = MagicMock()
+    client.incoming_phone_numbers.list.side_effect = RequestsTimeout("timed out")
+    service = TwilioNumberService(client=client)
+
+    with pytest.raises(PhoneNumberProvisioningError, match="release failed"):
+        service.release_number("+13125550100")

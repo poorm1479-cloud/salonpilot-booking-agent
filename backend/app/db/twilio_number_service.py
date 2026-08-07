@@ -8,12 +8,14 @@ from typing import Any
 
 import pgeocode
 from twilio.base.exceptions import TwilioException
+from twilio.http.http_client import TwilioHttpClient
 from twilio.rest import Client
 
 logger = logging.getLogger(__name__)
 
 _VOICE_PATH = "/twilio/voice"
 _SMS_PATH = "/twilio/sms"
+_HTTP_TIMEOUT_SECONDS = 15.0
 
 
 class PhoneNumberProvisioningError(Exception):
@@ -69,7 +71,8 @@ class TwilioNumberService:
             raise PhoneNumberProvisioningError(
                 "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN must be configured"
             )
-        return Client(account_sid, auth_token)
+        http_client = TwilioHttpClient(timeout=_HTTP_TIMEOUT_SECONDS)
+        return Client(account_sid, auth_token, http_client=http_client)
 
     def search_and_purchase_number(
         self,
@@ -232,3 +235,29 @@ class TwilioNumberService:
             phone_number=str(purchased),
             was_test_reuse=False,
         )
+
+    def release_number(self, phone_number: str) -> None:
+        """Release a previously purchased Twilio number, if it still exists."""
+        try:
+            owned = self._client.incoming_phone_numbers.list(
+                phone_number=phone_number,
+                limit=1,
+            )
+            if not owned:
+                logger.info(
+                    "Twilio number %s not found for release; assuming already released",
+                    phone_number,
+                )
+                return
+            owned[0].delete()
+            logger.info("Released Twilio number %s", phone_number)
+        except PhoneNumberProvisioningError:
+            raise
+        except TwilioException as exc:
+            raise PhoneNumberProvisioningError(
+                f"Twilio phone number release failed: {exc}"
+            ) from exc
+        except Exception as exc:
+            raise PhoneNumberProvisioningError(
+                f"Twilio phone number release failed: {exc}"
+            ) from exc

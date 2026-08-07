@@ -22,6 +22,17 @@ def create_session(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this tenant",
         )
+    if not tenant_repository.is_onboarding_complete(request.tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "ONBOARDING_INCOMPLETE",
+                "message": (
+                    "Sorry, this salon has not finished onboarding yet. "
+                    "Booking is unavailable until services and business hours are confirmed."
+                ),
+            },
+        )
     try:
         context = session_manager.create_session(tenant_id=request.tenant_id)
     except ValueError as exc:

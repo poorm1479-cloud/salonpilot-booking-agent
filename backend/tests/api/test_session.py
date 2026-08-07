@@ -21,11 +21,20 @@ def _auth_headers(user_id: str) -> dict[str, str]:
 
 
 class _FakeTenantRepository:
-    def __init__(self, members: set[tuple[str, str]]) -> None:
+    def __init__(
+        self,
+        members: set[tuple[str, str]],
+        *,
+        onboarding_complete: bool = True,
+    ) -> None:
         self._members = members
+        self._onboarding_complete = onboarding_complete
 
     def is_tenant_member(self, auth_user_id: str, tenant_id: str) -> bool:
         return (auth_user_id, tenant_id) in self._members
+
+    def is_onboarding_complete(self, tenant_id: str) -> bool:
+        return self._onboarding_complete
 
 
 def test_create_session_unauthorized() -> None:
@@ -47,6 +56,26 @@ def test_create_session_forbidden_non_member() -> None:
 
     assert response.status_code == 403
     assert response.json()["detail"] == "You do not have access to this tenant"
+
+
+def test_create_session_blocks_incomplete_onboarding() -> None:
+    fake_repo = _FakeTenantRepository(
+        members={(MEMBER_USER, TENANT_ID)},
+        onboarding_complete=False,
+    )
+    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    try:
+        response = client.post(
+            "/sessions",
+            json={"tenant_id": TENANT_ID},
+            headers=_auth_headers(MEMBER_USER),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "ONBOARDING_INCOMPLETE"
 
 
 def test_create_session_success_as_member() -> None:

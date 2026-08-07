@@ -4,13 +4,18 @@ import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 
+import { PhoneProvisioningStatus } from "@/components/PhoneProvisioningStatus";
+import { EnrichmentProgress } from "@/components/EnrichmentProgress";
 import { getSupabase } from "@/lib/supabase";
 import {
   createTenant,
+  enrichOnboardingStream,
   fetchIanaTimezones,
   resolveTimezoneFromZip,
   searchPlaces,
   SignupApiError,
+  type EnrichProgressEvent,
+  type OnboardingEnrichmentResult,
   type PlaceSearchResult,
 } from "@/lib/signup-api";
 
@@ -20,6 +25,7 @@ export default function SignupPage() {
   const supabase = getSupabase();
 
   const searchAbortRef = useRef<AbortController | null>(null);
+  const enrichAbortRef = useRef<AbortController | null>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
   const [session, setSession] = useState<Session | null>(null);
@@ -55,6 +61,14 @@ export default function SignupPage() {
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdTenantId, setCreatedTenantId] = useState<string | null>(null);
+  const [createdAccessToken, setCreatedAccessToken] = useState<string | null>(
+    null,
+  );
+  const [enrichBusy, setEnrichBusy] = useState(false);
+  const [enrichEvents, setEnrichEvents] = useState<EnrichProgressEvent[]>([]);
+  const [enrichResult, setEnrichResult] =
+    useState<OnboardingEnrichmentResult | null>(null);
+  const [enrichError, setEnrichError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabase) {
@@ -117,7 +131,7 @@ export default function SignupPage() {
       setSearchBusy(true);
       setSearchError(null);
 
-      void searchPlaces(trimmed, controller.signal)
+      void searchPlaces(trimmed, controller.signal, session?.access_token)
         .then((results) => {
           if (controller.signal.aborted) {
             return;
@@ -144,7 +158,14 @@ export default function SignupPage() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [searchQuery, manualMode, selectedFromSearch]);
+  }, [searchQuery, manualMode, selectedFromSearch, session?.access_token]);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+      enrichAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -173,9 +194,70 @@ export default function SignupPage() {
     setSearchResults([]);
     setShowSearchResults(false);
     setSearchError(null);
+
+    enrichAbortRef.current?.abort();
+    const controller = new AbortController();
+    enrichAbortRef.current = controller;
+    setEnrichBusy(true);
+    setEnrichEvents([]);
+    setEnrichResult(null);
+    setEnrichError(null);
+
+    void enrichOnboardingStream(
+      {
+        placeId: result.google_place_id ?? null,
+        serpResult: result,
+        accessToken: session?.access_token ?? null,
+      },
+      (event) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setEnrichEvents((prev) => [...prev, event]);
+        if (event.type === "error") {
+          setEnrichError(event.message);
+        }
+        if (event.type === "result") {
+          const places = event.data.places_details;
+          if (places) {
+            setSalonName(places.name || result.name);
+            setAddress(places.formatted_address || result.formatted_address);
+            setLat(places.lat);
+            setLng(places.lng);
+            setGooglePlaceId(places.place_id || result.google_place_id || null);
+          }
+          setEnrichResult(event.data);
+        }
+      },
+      controller.signal,
+    )
+      .then((resultPayload) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (resultPayload) {
+          setEnrichResult(resultPayload);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setEnrichError(
+          err instanceof SignupApiError
+            ? err.message
+            : "Could not enrich salon details",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setEnrichBusy(false);
+        }
+      });
   }
 
   function resetSearchSelection() {
+    enrichAbortRef.current?.abort();
     setSelectedFromSearch(false);
     setLat(null);
     setLng(null);
@@ -183,6 +265,10 @@ export default function SignupPage() {
     setSalonName("");
     setAddress("");
     setSearchTimezonePreview("");
+    setEnrichBusy(false);
+    setEnrichEvents([]);
+    setEnrichResult(null);
+    setEnrichError(null);
   }
 
   async function resolveZipTimezone(zip: string) {
@@ -290,6 +376,7 @@ export default function SignupPage() {
         googlePlaceId: manualMode ? undefined : googlePlaceId ?? undefined,
       });
       setCreatedTenantId(result.tenant_id);
+      setCreatedAccessToken(token);
       if (manualMode) {
         setSelectedTimezone(result.timezone);
       } else {
@@ -511,12 +598,25 @@ export default function SignupPage() {
           </div>
         )}
 
+        {!manualMode && selectedFromSearch ? (
+          <EnrichmentProgress
+            busy={enrichBusy}
+            error={enrichError}
+            events={enrichEvents}
+            result={enrichResult}
+          />
+        ) : null}
+
         <button
           className="w-full rounded bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-          disabled={submitBusy}
+          disabled={submitBusy || enrichBusy}
           type="submit"
         >
-          {submitBusy ? "Creating tenant…" : "Create salon tenant"}
+          {submitBusy
+            ? "Creating tenant…"
+            : enrichBusy
+              ? "Analyzing salon…"
+              : "Create salon tenant"}
         </button>
 
         {submitError ? (
@@ -525,14 +625,25 @@ export default function SignupPage() {
           </p>
         ) : null}
 
-        {createdTenantId ? (
-          <p className="rounded border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">
-            Created tenant <span className="font-mono">{createdTenantId}</span>. Stored in
-            localStorage key <span className="font-mono">{TENANT_STORAGE_KEY}</span>.{" "}
-            <Link className="font-medium underline" href="/debug">
-              Go to debug console
-            </Link>
-          </p>
+        {createdTenantId && createdAccessToken ? (
+          <div className="space-y-2">
+            <p className="rounded border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">
+              Created tenant <span className="font-mono">{createdTenantId}</span>. Stored
+              in localStorage key{" "}
+              <span className="font-mono">{TENANT_STORAGE_KEY}</span>.{" "}
+              <Link className="font-medium underline" href="/onboarding/review">
+                Review and confirm
+              </Link>
+              {" · "}
+              <Link className="font-medium underline" href="/debug">
+                Go to debug console
+              </Link>
+            </p>
+            <PhoneProvisioningStatus
+              accessToken={createdAccessToken}
+              tenantId={createdTenantId}
+            />
+          </div>
         ) : null}
       </form>
     </div>

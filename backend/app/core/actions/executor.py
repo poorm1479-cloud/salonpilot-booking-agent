@@ -34,6 +34,7 @@ class ActionExecutor:
             ActionEnum.CREATE_BOOKING,
             ActionEnum.FIND_CANCELABLE_BOOKING,
             ActionEnum.CANCEL_BOOKING,
+            ActionEnum.LOOKUP_SERVICE_PRICE,
         }:
             return self._booking.execute(command_type, context, input_data, started)
 
@@ -101,6 +102,7 @@ class ActionExecutor:
             ActionEnum.CREATE_BOOKING,
             ActionEnum.FIND_CANCELABLE_BOOKING,
             ActionEnum.CANCEL_BOOKING,
+            ActionEnum.LOOKUP_SERVICE_PRICE,
         }:
             payload["booking"] = state.booking.model_dump()
         if command_type == ActionEnum.TRANSFER_AGENT:

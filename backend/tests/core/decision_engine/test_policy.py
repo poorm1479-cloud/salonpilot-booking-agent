@@ -133,9 +133,80 @@ def test_ask_price_intent_returns_dedicated_info_message():
 
     assert decision.decision_type == DecisionType.ASK_MORE_INFO
     assert decision.action_command is None
-    assert decision.response_prompt == messages.message_for_info_intent(IntentEnum.ASK_PRICE)
+    assert decision.response_prompt == messages.ask_price_which_service_prompt()
     assert decision.response_prompt != messages.fallback_prompt()
 
+
+def test_ask_price_intent_with_service_looks_up_price():
+    policy = DecisionPolicy()
+    context = SessionContext(
+        session_id="test-session",
+        tenant_id="tenant-1",
+        turn_index=1,
+        state=StateSnapshot(
+            stage=StageEnum.START,
+            booking=BookingState(),
+            customer=CustomerState(),
+            offered_slots=[],
+        ),
+    )
+    nlu = NluResult(
+        intent=IntentEnum.ASK_PRICE,
+        confidence=1.0,
+        entities={
+            "service": EntityValue(
+                raw_text="Balayage",
+                resolved="Balayage",
+                confidence=1.0,
+            )
+        },
+    )
+    decision = policy.decide(context, nlu)
+
+    assert decision.decision_type == DecisionType.EXECUTE_ACTION
+    assert decision.action_command is not None
+    assert (
+        decision.action_command.command_type == ActionEnum.LOOKUP_SERVICE_PRICE
+    )
+
+
+def test_resolve_lookup_service_price_includes_consultation_copy():
+    policy = DecisionPolicy()
+    context = SessionContext(
+        session_id="test-session",
+        tenant_id="tenant-1",
+        turn_index=1,
+        state=StateSnapshot(
+            stage=StageEnum.START,
+            booking=BookingState(service="Balayage"),
+            customer=CustomerState(),
+            offered_slots=[],
+        ),
+    )
+    command = ActionCommand(command_type=ActionEnum.LOOKUP_SERVICE_PRICE)
+    result = ActionSummary(
+        command_type=ActionEnum.LOOKUP_SERVICE_PRICE,
+        input={},
+        success=True,
+        result_summary={
+            "service": "Balayage",
+            "price_text": (
+                "priced after a consultation, since it depends on your hair"
+            ),
+            "duration_minutes": "90",
+        },
+        duration_ms=5,
+        error=None,
+    )
+    decision = policy.resolve(context, command, result)
+
+    assert decision.response_prompt is not None
+    assert "consultation" in decision.response_prompt.lower()
+    assert "Balayage" in decision.response_prompt
+    assert decision.response_prompt == messages.message_for_service_price(
+        "Balayage",
+        "priced after a consultation, since it depends on your hair",
+    )
 
 def test_ask_hours_intent_returns_dedicated_info_message():
     policy = DecisionPolicy()

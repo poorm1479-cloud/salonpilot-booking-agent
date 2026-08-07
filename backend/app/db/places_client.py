@@ -8,6 +8,10 @@ import httpx
 
 _PLACE_DETAILS_URL = "https://maps.googleapis.com/maps/api/place/details/json"
 _BASIC_FIELDS = "place_id,name,formatted_address,geometry/location"
+_CONTACT_FIELDS = (
+    "place_id,name,formatted_address,geometry/location,"
+    "website,formatted_phone_number,opening_hours"
+)
 
 
 class PlaceLookupError(Exception):
@@ -21,25 +25,43 @@ class PlaceDetails:
     formatted_address: str
     lat: float
     lng: float
+    website: str | None = None
+    phone: str | None = None
+    weekday_text: list[str] | None = None
 
 
-def fetch_place_details(place_id: str) -> PlaceDetails:
-    """Calls Google Place Details API with fields limited to Basic tier
-    (place_id, name, formatted_address, geometry/location) to minimize cost.
+def google_places_enabled() -> bool:
+    """True when GOOGLE_PLACES_API_KEY is configured."""
+    return bool((os.getenv("GOOGLE_PLACES_API_KEY") or "").strip())
 
-    Returns PlaceDetails(name, formatted_address, lat, lng).
+
+def fetch_place_details(
+    place_id: str,
+    *,
+    include_contact: bool = False,
+) -> PlaceDetails:
+    """Calls Google Place Details API.
+
+    By default fields are limited to Basic tier (place_id, name,
+    formatted_address, geometry/location) to minimize cost.
+    When include_contact=True, also requests website, phone, and opening hours
+    (Contact Data SKU — used by onboarding enrichment).
+
+    Returns PlaceDetails.
     Raises PlaceLookupError if the place_id is invalid or the API call fails.
     """
-    api_key = os.getenv("GOOGLE_PLACES_API_KEY")
-    if not api_key:
+    if not google_places_enabled():
         raise PlaceLookupError("GOOGLE_PLACES_API_KEY is not configured")
+
+    api_key = (os.getenv("GOOGLE_PLACES_API_KEY") or "").strip()
+    fields = _CONTACT_FIELDS if include_contact else _BASIC_FIELDS
 
     try:
         response = httpx.get(
             _PLACE_DETAILS_URL,
             params={
                 "place_id": place_id,
-                "fields": _BASIC_FIELDS,
+                "fields": fields,
                 "key": api_key,
             },
             timeout=15.0,
@@ -78,10 +100,22 @@ def fetch_place_details(place_id: str) -> PlaceDetails:
     if not isinstance(lat, (int, float)) or not isinstance(lng, (int, float)):
         raise PlaceLookupError("Place Details response missing lat/lng")
 
+    website = result.get("website")
+    phone = result.get("formatted_phone_number")
+    opening_hours = result.get("opening_hours")
+    weekday_text: list[str] | None = None
+    if isinstance(opening_hours, dict):
+        raw_days = opening_hours.get("weekday_text")
+        if isinstance(raw_days, list):
+            weekday_text = [str(day) for day in raw_days if isinstance(day, str)]
+
     return PlaceDetails(
         place_id=place_id,
         name=name.strip(),
         formatted_address=formatted_address.strip(),
         lat=float(lat),
         lng=float(lng),
+        website=website.strip() if isinstance(website, str) and website.strip() else None,
+        phone=phone.strip() if isinstance(phone, str) and phone.strip() else None,
+        weekday_text=weekday_text or None,
     )

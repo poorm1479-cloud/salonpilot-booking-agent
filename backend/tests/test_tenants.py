@@ -1,4 +1,4 @@
-"""Tests for POST /tenants (Places-backed salon signup)."""
+﻿"""Tests for POST /tenants (Places-backed salon signup)."""
 
 from __future__ import annotations
 
@@ -12,9 +12,15 @@ from postgrest.exceptions import APIError
 
 from app.auth.dependencies import get_current_auth_user_id
 from app.db.places_client import PlaceDetails, PlaceLookupError
-from app.db.tenant_repository import TenantCreationError, TenantRepository
+from app.db.tenant_repository import (
+    CreatedTenant,
+    TenantCreationError,
+    TenantProvisioningState,
+    TenantRepository,
+)
 from app.db.timezone_resolver import TimezoneResolutionError
-from app.dependencies import get_tenant_repository
+from app.db.twilio_number_service import PhoneNumberProvisioningError, ProvisionedPhoneNumber
+from app.dependencies import get_tenant_repository, get_twilio_number_service
 from app.main import app
 from tests.auth_helpers import make_es256_access_token
 from tests.conftest import integration
@@ -24,6 +30,100 @@ client = TestClient(app)
 CHICAGO_LAT = 41.8781
 CHICAGO_LNG = -87.6298
 CHICAGO_PLACE_ID = "ChIJ7cv00DwsDogRAMDACa2m4K8"
+
+
+class _FakeTwilioNumberService:
+    def __init__(
+        self,
+        phone: str = "+13125550999",
+        *,
+        was_test_reuse: bool = False,
+    ) -> None:
+        self.phone = phone
+        self.was_test_reuse = was_test_reuse
+        self.calls: list[dict] = []
+        self.error: Exception | None = None
+
+    def search_and_purchase_number(self, **kwargs) -> ProvisionedPhoneNumber:
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        return ProvisionedPhoneNumber(
+            phone_number=self.phone,
+            was_test_reuse=self.was_test_reuse,
+        )
+
+
+class _FakeTenantRepository:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, str]] = []
+        self.members: set[tuple[str, str]] = {("user-abc", "tenant-test-1")}
+        self.provisioning: dict[str, TenantProvisioningState] = {}
+        self.updated_phones: list[tuple[str, str]] = []
+        self.released_phones: list[tuple[str, str]] = []
+        self.phone_ops: list[tuple] = []
+
+    def create_salon_tenant(self, **kwargs: str) -> object:
+        self.calls.append(kwargs)
+        created = CreatedTenant(
+            tenant_id="tenant-test-1",
+            staff_id="staff-test-1",
+            name=kwargs["name"],
+            address=kwargs["address"],
+            timezone=kwargs["timezone"],
+        )
+        self.provisioning[created.tenant_id] = TenantProvisioningState(
+            tenant_id=created.tenant_id,
+            name=created.name,
+            address=created.address,
+            timezone=created.timezone,
+            twilio_phone_number=None,
+            transfer_phone_number=None,
+            google_place_id=kwargs.get("google_place_id"),
+        )
+        return created
+
+    def is_tenant_member(self, auth_user_id: str, tenant_id: str) -> bool:
+        return (auth_user_id, tenant_id) in self.members
+
+    def get_tenant_provisioning_state(
+        self, tenant_id: str
+    ) -> TenantProvisioningState | None:
+        return self.provisioning.get(tenant_id)
+
+    def release_twilio_phone_number(
+        self, phone_number: str, except_tenant_id: str
+    ) -> None:
+        self.released_phones.append((phone_number, except_tenant_id))
+        self.phone_ops.append(("release", phone_number, except_tenant_id))
+
+    def update_twilio_phone_number(self, tenant_id: str, phone_number: str) -> None:
+        self.updated_phones.append((tenant_id, phone_number))
+        self.phone_ops.append(("update", tenant_id, phone_number))
+        state = self.provisioning.get(tenant_id)
+        if state is None:
+            return
+        self.provisioning[tenant_id] = TenantProvisioningState(
+            tenant_id=state.tenant_id,
+            name=state.name,
+            address=state.address,
+            timezone=state.timezone,
+            twilio_phone_number=phone_number,
+            transfer_phone_number=state.transfer_phone_number,
+            google_place_id=state.google_place_id,
+        )
+
+
+def _override_deps(
+    fake_repo: _FakeTenantRepository,
+    fake_twilio: _FakeTwilioNumberService | None = None,
+    user_id: str = "user-abc",
+) -> _FakeTwilioNumberService:
+    twilio = fake_twilio or _FakeTwilioNumberService()
+    app.dependency_overrides[get_current_auth_user_id] = lambda: user_id
+    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    app.dependency_overrides[get_twilio_number_service] = lambda: twilio
+    return twilio
 
 
 def _auth_headers(user_id: str | None = None) -> dict[str, str]:
@@ -36,27 +136,10 @@ def _mock_place() -> PlaceDetails:
     return PlaceDetails(
         place_id=CHICAGO_PLACE_ID,
         name="Mock Salon Chicago",
-        formatted_address="123 Main St, Chicago, IL",
+        formatted_address="123 Main St, Chicago, IL 60601",
         lat=CHICAGO_LAT,
         lng=CHICAGO_LNG,
     )
-
-
-class _FakeTenantRepository:
-    def __init__(self) -> None:
-        self.calls: list[dict[str, str]] = []
-
-    def create_salon_tenant(self, **kwargs: str) -> object:
-        from app.db.tenant_repository import CreatedTenant
-
-        self.calls.append(kwargs)
-        return CreatedTenant(
-            tenant_id="tenant-test-1",
-            staff_id="staff-test-1",
-            name=kwargs["name"],
-            address=kwargs["address"],
-            timezone=kwargs["timezone"],
-        )
 
 
 def test_create_tenant_missing_auth():
@@ -76,8 +159,7 @@ def test_create_tenant_invalid_auth():
 @patch("app.api.tenants.fetch_place_details", return_value=_mock_place())
 def test_create_tenant_success_resolves_timezone_locally(mock_fetch):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-abc"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    fake_twilio = _override_deps(fake_repo)
     try:
         response = client.post(
             "/tenants",
@@ -92,9 +174,14 @@ def test_create_tenant_success_resolves_timezone_locally(mock_fetch):
     assert body["tenant_id"] == "tenant-test-1"
     assert body["staff_id"] == "staff-test-1"
     assert body["name"] == "Mock Salon Chicago"
-    assert body["address"] == "123 Main St, Chicago, IL"
+    assert body["address"] == "123 Main St, Chicago, IL 60601"
     assert body["timezone"] == "America/Chicago"
     assert len(fake_repo.calls) == 1
+    assert fake_repo.updated_phones == [("tenant-test-1", "+13125550999")]
+    assert fake_repo.released_phones == []
+    assert fake_twilio.calls[0]["lat"] == CHICAGO_LAT
+    assert fake_twilio.calls[0]["lng"] == CHICAGO_LNG
+    assert fake_twilio.calls[0]["zip_code"] == "60601"
     mock_fetch.assert_called_once_with(CHICAGO_PLACE_ID)
 
 
@@ -104,8 +191,7 @@ def test_create_tenant_success_resolves_timezone_locally(mock_fetch):
 )
 def test_create_tenant_invalid_place_id_returns_422(mock_fetch):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-abc"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    _override_deps(fake_repo)
     try:
         response = client.post(
             "/tenants",
@@ -130,8 +216,7 @@ def test_create_tenant_timezone_resolution_failure_returns_422(
     mock_fetch,
 ):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-abc"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    _override_deps(fake_repo)
     try:
         response = client.post(
             "/tenants",
@@ -153,6 +238,7 @@ def test_create_tenant_db_failure_does_not_orphan_via_repository(mock_fetch):
 
     app.dependency_overrides[get_current_auth_user_id] = lambda: "user-abc"
     app.dependency_overrides[get_tenant_repository] = lambda: _FailingRepo()
+    app.dependency_overrides[get_twilio_number_service] = lambda: _FakeTwilioNumberService()
     try:
         response = client.post(
             "/tenants",
@@ -168,7 +254,9 @@ def test_create_tenant_db_failure_does_not_orphan_via_repository(mock_fetch):
 
 @integration
 @patch("app.api.tenants.fetch_place_details", return_value=_mock_place())
+@patch("app.api.tenants._run_provision_tenant_phone_number_safe")
 def test_create_tenant_integration_default_staff(
+    mock_provision,
     mock_fetch,
     supabase_client,
 ):
@@ -204,6 +292,7 @@ def test_create_tenant_integration_default_staff(
 
     app.dependency_overrides[get_current_auth_user_id] = lambda: owner_id
     app.dependency_overrides[get_tenant_repository] = lambda: repo
+    app.dependency_overrides[get_twilio_number_service] = lambda: _FakeTwilioNumberService()
     try:
         response = client.post(
             "/tenants",
@@ -239,8 +328,7 @@ MANUAL_PAYLOAD = {
 @patch("app.api.tenants.resolve_timezone_from_zip", return_value="America/Chicago")
 def test_create_tenant_manual_zip_resolves_timezone(mock_zip_tz):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-manual"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    fake_twilio = _override_deps(fake_repo, user_id="user-manual")
     try:
         response = client.post(
             "/tenants",
@@ -255,7 +343,90 @@ def test_create_tenant_manual_zip_resolves_timezone(mock_zip_tz):
     assert body["timezone"] == "America/Chicago"
     assert body["timezone_source"] == "zip_resolved"
     assert fake_repo.calls[0]["timezone"] == "America/Chicago"
+    assert "60601" in fake_repo.calls[0]["address"]
+    assert fake_repo.calls[0]["address"] == "456 Oak St, Chicago, IL, 60601"
+    assert fake_twilio.calls[0]["zip_code"] == "60601"
+    assert fake_twilio.calls[0]["lat"] is None
     mock_zip_tz.assert_called_once_with("60601")
+
+
+@patch("app.api.tenants.resolve_timezone_from_zip", return_value="America/Chicago")
+def test_create_tenant_manual_address_includes_zip_for_persistence(mock_zip_tz):
+    """Manual signup persists address with zip so retry provisioning can extract it."""
+    fake_repo = _FakeTenantRepository()
+    _override_deps(fake_repo, user_id="user-manual")
+    try:
+        response = client.post(
+            "/tenants",
+            json={
+                "salon_name": "Bare Zip Salon",
+                "address": "123 Main St, City",
+                "zip_code": "90210",
+            },
+            headers=_auth_headers("user-manual"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert fake_repo.calls[0]["address"] == "123 Main St, City, 90210"
+    assert "90210" in response.json()["address"]
+
+
+@patch("app.api.tenants.resolve_timezone_from_zip", return_value="America/Chicago")
+def test_create_tenant_manual_does_not_duplicate_zip_already_in_address(mock_zip_tz):
+    fake_repo = _FakeTenantRepository()
+    _override_deps(fake_repo, user_id="user-manual")
+    try:
+        response = client.post(
+            "/tenants",
+            json={
+                "salon_name": "Already Has Zip",
+                "address": "123 Main St, City, 90210",
+                "zip_code": "90210",
+            },
+            headers=_auth_headers("user-manual"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert fake_repo.calls[0]["address"] == "123 Main St, City, 90210"
+
+
+def test_provision_phone_number_extracts_zip_without_state_abbreviation():
+    """Retry endpoint must pull zip from manual addresses that omit state codes."""
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "tenant-retry-manual"))
+    fake_repo.provisioning["tenant-retry-manual"] = TenantProvisioningState(
+        tenant_id="tenant-retry-manual",
+        name="Manual Retry Salon",
+        address="123 Main St, City, 12345",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    fake_twilio = _override_deps(fake_repo)
+    try:
+        response = client.post(
+            "/tenants/tenant-retry-manual/provision-phone-number",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert fake_twilio.calls[0]["zip_code"] == "12345"
+
+
+def test_extract_zip_from_address_matches_standalone_tokens():
+    from app.api.tenants import _extract_zip_from_address
+
+    assert _extract_zip_from_address("123 Main St, City, ST 12345, USA") == "12345"
+    assert _extract_zip_from_address("123 Main St, City, 12345") == "12345"
+    assert _extract_zip_from_address("456 Oak St, Chicago, IL 60601-1234") == "60601"
+    assert _extract_zip_from_address("no zip here") is None
 
 
 @patch(
@@ -264,8 +435,7 @@ def test_create_tenant_manual_zip_resolves_timezone(mock_zip_tz):
 )
 def test_create_tenant_manual_invalid_zip_returns_422(mock_zip_tz):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-manual"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    _override_deps(fake_repo, user_id="user-manual")
     try:
         response = client.post(
             "/tenants",
@@ -285,8 +455,7 @@ def test_create_tenant_manual_valid_timezone_override(mock_zip_tz, caplog):
     import logging
 
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-manual"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    _override_deps(fake_repo, user_id="user-manual")
     caplog.set_level(logging.INFO, logger="app.api.tenants")
     try:
         response = client.post(
@@ -313,8 +482,7 @@ def test_create_tenant_manual_valid_timezone_override(mock_zip_tz, caplog):
 @patch("app.api.tenants.resolve_timezone_from_zip", return_value="America/Chicago")
 def test_create_tenant_manual_invalid_confirmed_timezone_returns_422(mock_zip_tz):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-manual"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    _override_deps(fake_repo, user_id="user-manual")
     try:
         response = client.post(
             "/tenants",
@@ -334,8 +502,7 @@ def test_create_tenant_manual_invalid_confirmed_timezone_returns_422(mock_zip_tz
 
 def test_create_tenant_rejects_legacy_client_timezone_field():
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-manual"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    _override_deps(fake_repo, user_id="user-manual")
     try:
         response = client.post(
             "/tenants",
@@ -365,8 +532,7 @@ SERPAPI_TENANT_PAYLOAD = {
 @patch("app.api.tenants.fetch_place_details")
 def test_create_tenant_from_lat_lng_skips_place_details(mock_fetch):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-serpapi"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    fake_twilio = _override_deps(fake_repo, user_id="user-serpapi")
     try:
         response = client.post(
             "/tenants",
@@ -383,14 +549,15 @@ def test_create_tenant_from_lat_lng_skips_place_details(mock_fetch):
     assert body["timezone"] == "America/Chicago"
     assert fake_repo.calls[0]["name"] == "SerpApi Salon"
     assert fake_repo.calls[0]["google_place_id"] == "ChIJserpapi123"
+    assert fake_twilio.calls[0]["lat"] == CHICAGO_LAT
+    assert fake_twilio.calls[0]["lng"] == CHICAGO_LNG
     mock_fetch.assert_not_called()
 
 
 @patch("app.api.tenants.fetch_place_details")
 def test_create_tenant_lat_lng_requires_name_and_address(mock_fetch):
     fake_repo = _FakeTenantRepository()
-    app.dependency_overrides[get_current_auth_user_id] = lambda: "user-serpapi"
-    app.dependency_overrides[get_tenant_repository] = lambda: fake_repo
+    _override_deps(fake_repo, user_id="user-serpapi")
     try:
         response = client.post(
             "/tenants",
@@ -405,6 +572,242 @@ def test_create_tenant_lat_lng_requires_name_and_address(mock_fetch):
     mock_fetch.assert_not_called()
 
 
+def test_provision_phone_number_success():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "tenant-retry-1"))
+    fake_repo.provisioning["tenant-retry-1"] = TenantProvisioningState(
+        tenant_id="tenant-retry-1",
+        name="Retry Salon",
+        address="123 Main St, Chicago, IL 60601",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    fake_twilio = _override_deps(fake_repo)
+    try:
+        response = client.post(
+            "/tenants/tenant-retry-1/provision-phone-number",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["twilio_phone_number"] == "+13125550999"
+    assert body["tenant_id"] == "tenant-retry-1"
+    assert fake_twilio.calls[0]["zip_code"] == "60601"
+    assert fake_repo.updated_phones == [("tenant-retry-1", "+13125550999")]
+    assert fake_repo.released_phones == []
+
+
+def test_provision_phone_number_test_reuse_releases_before_update():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "tenant-retry-1"))
+    fake_repo.provisioning["tenant-retry-1"] = TenantProvisioningState(
+        tenant_id="tenant-retry-1",
+        name="Retry Salon",
+        address="123 Main St, Chicago, IL 60601",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    fake_twilio = _FakeTwilioNumberService(
+        phone="+15551234567",
+        was_test_reuse=True,
+    )
+    _override_deps(fake_repo, fake_twilio=fake_twilio)
+    try:
+        response = client.post(
+            "/tenants/tenant-retry-1/provision-phone-number",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["twilio_phone_number"] == "+15551234567"
+    assert fake_repo.phone_ops == [
+        ("release", "+15551234567", "tenant-retry-1"),
+        ("update", "tenant-retry-1", "+15551234567"),
+    ]
+    assert fake_repo.released_phones == [("+15551234567", "tenant-retry-1")]
+    assert fake_repo.updated_phones == [("tenant-retry-1", "+15551234567")]
+
+
+def test_get_tenant_returns_null_phone_before_provisioning():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "tenant-get-1"))
+    fake_repo.provisioning["tenant-get-1"] = TenantProvisioningState(
+        tenant_id="tenant-get-1",
+        name="Poll Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    _override_deps(fake_repo)
+    try:
+        response = client.get(
+            "/tenants/tenant-get-1",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "tenant_id": "tenant-get-1",
+        "name": "Poll Salon",
+        "twilio_phone_number": None,
+    }
+
+
+def test_get_tenant_returns_phone_after_provisioning():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "tenant-get-1"))
+    fake_repo.provisioning["tenant-get-1"] = TenantProvisioningState(
+        tenant_id="tenant-get-1",
+        name="Poll Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number="+13125550999",
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    _override_deps(fake_repo)
+    try:
+        response = client.get(
+            "/tenants/tenant-get-1",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["twilio_phone_number"] == "+13125550999"
+
+
+def test_get_tenant_forbidden_for_non_member():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.provisioning["tenant-get-1"] = TenantProvisioningState(
+        tenant_id="tenant-get-1",
+        name="Poll Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    _override_deps(fake_repo, user_id="outsider")
+    try:
+        response = client.get(
+            "/tenants/tenant-get-1",
+            headers=_auth_headers("outsider"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+
+
+def test_get_tenant_not_found():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "missing-tenant"))
+    _override_deps(fake_repo)
+    try:
+        response = client.get(
+            "/tenants/missing-tenant",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 404
+
+
+def test_provision_phone_number_conflict_when_already_set():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "tenant-retry-1"))
+    fake_repo.provisioning["tenant-retry-1"] = TenantProvisioningState(
+        tenant_id="tenant-retry-1",
+        name="Retry Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number="+13125550000",
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    fake_twilio = _override_deps(fake_repo)
+    try:
+        response = client.post(
+            "/tenants/tenant-retry-1/provision-phone-number",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 409
+    assert "already provisioned" in response.json()["detail"]
+    assert fake_twilio.calls == []
+
+
+def test_provision_phone_number_forbidden_for_non_member():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.provisioning["tenant-retry-1"] = TenantProvisioningState(
+        tenant_id="tenant-retry-1",
+        name="Retry Salon",
+        address="123 Main",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    _override_deps(fake_repo, user_id="outsider")
+    try:
+        response = client.post(
+            "/tenants/tenant-retry-1/provision-phone-number",
+            headers=_auth_headers("outsider"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+
+
+def test_provision_phone_number_twilio_failure_returns_502():
+    fake_repo = _FakeTenantRepository()
+    fake_repo.members.add(("user-abc", "tenant-retry-1"))
+    fake_repo.provisioning["tenant-retry-1"] = TenantProvisioningState(
+        tenant_id="tenant-retry-1",
+        name="Retry Salon",
+        address="123 Main St, Chicago, IL 60601",
+        timezone="America/Chicago",
+        twilio_phone_number=None,
+        transfer_phone_number=None,
+        google_place_id=None,
+    )
+    fake_twilio = _FakeTwilioNumberService()
+    fake_twilio.error = PhoneNumberProvisioningError("no numbers")
+    _override_deps(fake_repo, fake_twilio=fake_twilio)
+    try:
+        response = client.post(
+            "/tenants/tenant-retry-1/provision-phone-number",
+            headers=_auth_headers("user-abc"),
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 502
+    assert "no numbers" in response.json()["detail"]
+    assert fake_repo.updated_phones == []
+    assert fake_repo.released_phones == []
+
+
 @pytest.mark.integration
 def test_fetch_place_details_live():
     if not os.getenv("GOOGLE_PLACES_API_KEY"):
@@ -417,3 +820,4 @@ def test_fetch_place_details_live():
     assert details.formatted_address
     assert isinstance(details.lat, float)
     assert isinstance(details.lng, float)
+

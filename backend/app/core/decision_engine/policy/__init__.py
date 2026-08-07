@@ -2,6 +2,7 @@
 
 from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
+    has_service,
     is_awaiting_cancel_confirmation,
     is_awaiting_cancel_name_confirmation,
     is_awaiting_cancel_phone_confirmation,
@@ -123,7 +124,6 @@ class DecisionPolicy:
             )
         if intent in (
             IntentEnum.ASK_SERVICE,
-            IntentEnum.ASK_PRICE,
             IntentEnum.ASK_HOURS,
             IntentEnum.ASK_LOCATION,
         ):
@@ -133,6 +133,25 @@ class DecisionPolicy:
                 had_action=False,
                 action_command=None,
                 response_prompt=messages.message_for_info_intent(intent),
+                next_stage=self._shared.resolve_stage(merged_state, None),
+            )
+        if intent == IntentEnum.ASK_PRICE:
+            if has_service(merged_state.booking):
+                return DecisionSummary(
+                    decision_type=DecisionType.EXECUTE_ACTION,
+                    reason="Informational intent: ASK_PRICE with service",
+                    had_action=True,
+                    action_command=ActionCommand(
+                        command_type=ActionEnum.LOOKUP_SERVICE_PRICE
+                    ),
+                    next_stage=self._shared.resolve_stage(merged_state, None),
+                )
+            return DecisionSummary(
+                decision_type=DecisionType.ASK_MORE_INFO,
+                reason="Informational intent: ASK_PRICE missing service",
+                had_action=False,
+                action_command=None,
+                response_prompt=messages.ask_price_which_service_prompt(),
                 next_stage=self._shared.resolve_stage(merged_state, None),
             )
         if intent == IntentEnum.UNKNOWN:
@@ -177,6 +196,22 @@ class DecisionPolicy:
                 context,
                 action_command,
                 action_result,
+            )
+
+        if action_result.command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
+            result = action_result.result_summary or {}
+            service_name = str(result.get("service") or "That service")
+            price_text = str(result.get("price_text") or "")
+            return DecisionSummary(
+                decision_type=DecisionType.ASK_MORE_INFO,
+                reason="Post-action resolution",
+                had_action=True,
+                action_command=action_command,
+                response_prompt=messages.message_for_service_price(
+                    service_name,
+                    price_text,
+                ),
+                next_stage=self._shared.resolve_stage(context.state, action_result),
             )
 
         state = context.state.model_copy(deep=True)
@@ -259,6 +294,10 @@ class DecisionPolicy:
                 case ActionErrorCode.SYSTEM_ERROR:
                     next_stage = StageEnum.TRANSFERRED
         elif action_command.command_type == ActionEnum.CANCEL_BOOKING:
+            match error_code:
+                case ActionErrorCode.SYSTEM_ERROR:
+                    next_stage = StageEnum.TRANSFERRED
+        elif action_command.command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
             match error_code:
                 case ActionErrorCode.SYSTEM_ERROR:
                     next_stage = StageEnum.TRANSFERRED

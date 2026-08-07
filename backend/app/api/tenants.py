@@ -1,26 +1,57 @@
+import json
 import logging
+import re
+from collections.abc import AsyncIterator
 from typing import Literal
 from zoneinfo import available_timezones
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.api.rate_limit import check_serpapi_search_rate_limit
+from app.api.rate_limit import (
+    check_enrichment_rate_limit,
+    check_serpapi_search_rate_limit,
+)
 from app.auth.dependencies import get_current_auth_user_id
 from app.db.places_client import PlaceLookupError, fetch_place_details
 from app.db.serpapi_client import PlaceSearchResult, SerpApiError, search_places
-from app.db.tenant_repository import TenantCreationError, TenantRepository
+from app.db.tenant_repository import (
+    TenantCreationError,
+    TenantNotFoundError,
+    TenantRepository,
+    TenantUpdateError,
+)
+from app.db.tenant_static_cache import (
+    invalidate_onboarding_complete_cache,
+    invalidate_tenant_catalog_cache,
+)
 from app.db.timezone_resolver import (
     TimezoneResolutionError,
     resolve_timezone,
     resolve_timezone_from_zip,
 )
-from app.dependencies import get_tenant_repository
+from app.db.twilio_number_service import (
+    PhoneNumberProvisioningError,
+    TwilioNumberService,
+)
+from app.dependencies import get_tenant_repository, get_twilio_number_service
+from app.schemas.onboarding import EnrichOnboardingRequest, event_to_dict
+from app.schemas.services import (
+    BulkReplaceServicesRequest,
+    BulkReplaceServicesResponse,
+    ServiceOut,
+    UpdateBusinessHoursRequest,
+    UpdateBusinessHoursResponse,
+    service_create_to_rpc_payload,
+)
+from app.services.onboarding_enrichment import enrich_salon_onboarding_stream
 
 router = APIRouter(tags=["tenants"])
 logger = logging.getLogger(__name__)
 
 _IANA_TIMEZONES = available_timezones()
+_US_ZIP_RE = re.compile(r"\b(\d{5})(?:-\d{4})?\b")
 
 
 class CreateTenantRequest(BaseModel):
@@ -55,6 +86,98 @@ class SearchPlacesResponse(BaseModel):
     results: list[PlaceSearchResult]
 
 
+class ProvisionPhoneNumberResponse(BaseModel):
+    tenant_id: str
+    twilio_phone_number: str
+
+
+class GetTenantResponse(BaseModel):
+    tenant_id: str
+    name: str
+    twilio_phone_number: str | None
+
+
+def _extract_zip_from_address(address: str | None) -> str | None:
+    if not address:
+        return None
+    match = _US_ZIP_RE.search(address)
+    return match.group(1) if match else None
+
+
+def provision_tenant_phone_number(
+    *,
+    tenant_id: str,
+    name: str,
+    lat: float | None,
+    lng: float | None,
+    zip_code: str | None,
+    tenant_repository: TenantRepository,
+    twilio_number_service: TwilioNumberService,
+) -> str | None:
+    """Purchase and persist a Twilio number for a tenant.
+
+    Returns the purchased E.164 number, or None if already provisioned.
+    Raises PhoneNumberProvisioningError / TenantUpdateError / TenantNotFoundError.
+    """
+    state = tenant_repository.get_tenant_provisioning_state(tenant_id)
+    if state is None:
+        raise TenantNotFoundError(f"Tenant not found: {tenant_id}")
+    if state.twilio_phone_number:
+        return None
+
+    provisioned = twilio_number_service.search_and_purchase_number(
+        lat=lat,
+        lng=lng,
+        zip_code=zip_code,
+        salon_name=name,
+    )
+    if provisioned.was_test_reuse:
+        tenant_repository.release_twilio_phone_number(
+            provisioned.phone_number,
+            except_tenant_id=tenant_id,
+        )
+    tenant_repository.update_twilio_phone_number(
+        tenant_id, provisioned.phone_number
+    )
+    return provisioned.phone_number
+
+
+def _run_provision_tenant_phone_number_safe(
+    tenant_id: str,
+    name: str,
+    lat: float | None,
+    lng: float | None,
+    zip_code: str | None,
+    tenant_repository: TenantRepository,
+    twilio_number_service: TwilioNumberService,
+) -> None:
+    try:
+        provision_tenant_phone_number(
+            tenant_id=tenant_id,
+            name=name,
+            lat=lat,
+            lng=lng,
+            zip_code=zip_code,
+            tenant_repository=tenant_repository,
+            twilio_number_service=twilio_number_service,
+        )
+    except PhoneNumberProvisioningError:
+        logger.exception(
+            "Twilio phone number provisioning failed for tenant_id=%s",
+            tenant_id,
+        )
+    except (TenantUpdateError, TenantNotFoundError):
+        logger.exception(
+            "Failed to persist Twilio phone number for tenant_id=%s",
+            tenant_id,
+        )
+    except Exception:
+        logger.exception(
+            "Unexpected error provisioning Twilio phone for tenant_id=%s",
+            tenant_id,
+        )
+
+
 @router.get("/tenants/search-places", response_model=SearchPlacesResponse)
 def search_places_endpoint(
     query: str,
@@ -75,6 +198,42 @@ def search_places_endpoint(
         ) from exc
 
     return SearchPlacesResponse(results=results)
+
+
+@router.post("/tenants/enrich-onboarding")
+async def enrich_onboarding(
+    request: EnrichOnboardingRequest,
+    _: None = Depends(check_enrichment_rate_limit),
+) -> StreamingResponse:
+    """Stream onboarding enrichment progress (Places → crawl → AI) via SSE."""
+
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            async for event in enrich_salon_onboarding_stream(request):
+                payload = event_to_dict(event)
+                event_name = payload.get("type", "message")
+                yield f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        except Exception:
+            logger.exception("Unexpected enrich-onboarding stream failure")
+            error_payload = {
+                "type": "error",
+                "message": "Enrichment failed unexpectedly. You can continue manually.",
+                "recoverable": True,
+            }
+            yield (
+                "event: error\n"
+                f"data: {json.dumps(error_payload, ensure_ascii=False)}\n\n"
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/tenants/resolve-timezone", response_model=ResolveTimezoneResponse)
@@ -100,11 +259,16 @@ def list_iana_timezones() -> IanaTimezonesResponse:
 @router.post("/tenants", response_model=CreateTenantResponse)
 def create_tenant(
     request: CreateTenantRequest,
+    background_tasks: BackgroundTasks,
     auth_user_id: str = Depends(get_current_auth_user_id),
     tenant_repository: TenantRepository = Depends(get_tenant_repository),
+    twilio_number_service: TwilioNumberService = Depends(get_twilio_number_service),
 ) -> CreateTenantResponse:
     timezone_source: Literal["zip_resolved", "user_override"] | None = None
     google_place_id = (request.google_place_id or "").strip() or None
+    provision_lat: float | None = None
+    provision_lng: float | None = None
+    provision_zip: str | None = None
 
     if request.place_id:
         try:
@@ -125,6 +289,11 @@ def create_tenant(
 
         display_name = (request.salon_name or place.name).strip()
         address = place.formatted_address
+        provision_lat = place.lat
+        provision_lng = place.lng
+        provision_zip = _extract_zip_from_address(address) or (
+            (request.zip_code or "").strip() or None
+        )
     elif (
         request.lat is not None
         and request.lng is not None
@@ -148,6 +317,10 @@ def create_tenant(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=str(exc),
             ) from exc
+
+        provision_lat = request.lat
+        provision_lng = request.lng
+        provision_zip = _extract_zip_from_address(address)
     else:
         display_name = (request.salon_name or "").strip()
         address = (request.address or "").strip()
@@ -160,6 +333,9 @@ def create_tenant(
                     "and zip_code are provided manually, or lat/lng from search"
                 ),
             )
+
+        if zip_code not in address:
+            address = f"{address}, {zip_code}"
 
         try:
             auto_timezone = resolve_timezone_from_zip(zip_code)
@@ -187,6 +363,10 @@ def create_tenant(
             timezone = confirmed
             timezone_source = "user_override"
 
+        provision_lat = request.lat
+        provision_lng = request.lng
+        provision_zip = zip_code
+
     if not display_name:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -207,6 +387,17 @@ def create_tenant(
             detail="Failed to create tenant",
         ) from exc
 
+    background_tasks.add_task(
+        _run_provision_tenant_phone_number_safe,
+        created.tenant_id,
+        display_name,
+        provision_lat,
+        provision_lng,
+        provision_zip,
+        tenant_repository,
+        twilio_number_service,
+    )
+
     return CreateTenantResponse(
         tenant_id=created.tenant_id,
         name=created.name,
@@ -214,4 +405,203 @@ def create_tenant(
         timezone=created.timezone,
         staff_id=created.staff_id,
         timezone_source=timezone_source,
+    )
+
+
+@router.get("/tenants/{tenant_id}", response_model=GetTenantResponse)
+def get_tenant(
+    tenant_id: str,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+) -> GetTenantResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+
+    state = tenant_repository.get_tenant_provisioning_state(tenant_id)
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        )
+
+    return GetTenantResponse(
+        tenant_id=state.tenant_id,
+        name=state.name,
+        twilio_phone_number=state.twilio_phone_number,
+    )
+
+
+@router.post(
+    "/tenants/{tenant_id}/provision-phone-number",
+    response_model=ProvisionPhoneNumberResponse,
+)
+def provision_phone_number(
+    tenant_id: str,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+    twilio_number_service: TwilioNumberService = Depends(get_twilio_number_service),
+) -> ProvisionPhoneNumberResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+
+    state = tenant_repository.get_tenant_provisioning_state(tenant_id)
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        )
+    if state.twilio_phone_number:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="phone number already provisioned",
+        )
+
+    zip_code = _extract_zip_from_address(state.address)
+    try:
+        phone_number = provision_tenant_phone_number(
+            tenant_id=tenant_id,
+            name=state.name,
+            lat=None,
+            lng=None,
+            zip_code=zip_code,
+            tenant_repository=tenant_repository,
+            twilio_number_service=twilio_number_service,
+        )
+    except PhoneNumberProvisioningError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    except TenantNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        ) from exc
+    except TenantUpdateError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to save provisioned phone number",
+        ) from exc
+
+    if phone_number is None:
+        # Race: another request provisioned between the 409 check and purchase.
+        refreshed = tenant_repository.get_tenant_provisioning_state(tenant_id)
+        if refreshed and refreshed.twilio_phone_number:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="phone number already provisioned",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Phone number provisioning did not return a number",
+        )
+
+    return ProvisionPhoneNumberResponse(
+        tenant_id=tenant_id,
+        twilio_phone_number=phone_number,
+    )
+
+
+@router.post(
+    "/tenants/{tenant_id}/services/bulk",
+    response_model=BulkReplaceServicesResponse,
+)
+def bulk_replace_services(
+    tenant_id: str,
+    body: BulkReplaceServicesRequest,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+) -> BulkReplaceServicesResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+
+    # duration_minutes is required on ServiceCreate — Pydantic enforces 422 for the whole body.
+    payload = [service_create_to_rpc_payload(item) for item in body.services]
+    try:
+        result = tenant_repository.replace_services_bulk(
+            tenant_id,
+            payload,
+            amenities=body.amenities,
+        )
+    except TenantUpdateError as exc:
+        message = str(exc)
+        if "duration_minutes is required" in message:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=message,
+            ) from exc
+        if "tenant not found" in message.lower():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tenant not found",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to save services",
+        ) from exc
+
+    rows = tenant_repository.list_services(tenant_id)
+    amenities = tenant_repository.get_amenities(tenant_id)
+    completed_at = result.get("onboarding_completed_at")
+    invalidate_tenant_catalog_cache(tenant_id)
+    if completed_at is not None:
+        invalidate_onboarding_complete_cache(tenant_id)
+    return BulkReplaceServicesResponse(
+        tenant_id=tenant_id,
+        services=[ServiceOut.model_validate(row) for row in rows],
+        amenities=amenities,
+        onboarding_completed_at=completed_at,
+    )
+
+
+@router.put(
+    "/tenants/{tenant_id}/business-hours",
+    response_model=UpdateBusinessHoursResponse,
+)
+def update_business_hours(
+    tenant_id: str,
+    body: UpdateBusinessHoursRequest,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+) -> UpdateBusinessHoursResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+
+    try:
+        result = tenant_repository.update_business_hours(
+            tenant_id,
+            body.business_hours,
+        )
+    except TenantUpdateError as exc:
+        message = str(exc)
+        if "tenant not found" in message.lower():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tenant not found",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to save business hours",
+        ) from exc
+
+    completed_at = result.get("onboarding_completed_at")
+    invalidate_tenant_catalog_cache(tenant_id)
+    if completed_at is not None:
+        invalidate_onboarding_complete_cache(tenant_id)
+    return UpdateBusinessHoursResponse(
+        tenant_id=tenant_id,
+        business_hours=body.business_hours,
+        onboarding_completed_at=completed_at,
     )

@@ -3,7 +3,9 @@ import { ActionEnum } from "./enums/action";
 export type ActionErrorCode =
   | "SLOT_CONFLICT"
   | "VALIDATION_FAILED"
-  | "SYSTEM_ERROR";
+  | "UNAVAILABLE"
+  | "SYSTEM_ERROR"
+  | "ONBOARDING_INCOMPLETE";
 
 export type InvalidBookingField =
   | "service"

@@ -12,6 +12,14 @@ class TenantCreationError(Exception):
     """Salon tenant provisioning failed in the database."""
 
 
+class TenantUpdateError(Exception):
+    """Tenant update failed in the database."""
+
+
+class TenantNotFoundError(Exception):
+    """Requested tenant does not exist."""
+
+
 @dataclass(frozen=True)
 class CreatedTenant:
     tenant_id: str
@@ -19,6 +27,17 @@ class CreatedTenant:
     name: str
     address: str
     timezone: str
+
+
+@dataclass(frozen=True)
+class TenantProvisioningState:
+    tenant_id: str
+    name: str
+    address: str | None
+    timezone: str
+    twilio_phone_number: str | None
+    transfer_phone_number: str | None
+    google_place_id: str | None
 
 
 class TenantRepository:
@@ -43,18 +62,23 @@ class TenantRepository:
         return bool(response.data)
 
     def find_tenant_by_phone_number(self, twilio_number: str) -> str | None:
-        response = (
-            self._client.table("tenants")
-            .select("id")
-            .eq("twilio_phone_number", twilio_number)
-            .limit(1)
-            .execute()
-        )
-        rows = response.data or []
-        if not rows:
-            return None
-        tenant_id = rows[0].get("id")
-        return str(tenant_id) if tenant_id else None
+        from app.db.tenant_static_cache import get_cached_tenant_id_for_phone
+
+        def _load() -> str | None:
+            response = (
+                self._client.table("tenants")
+                .select("id")
+                .eq("twilio_phone_number", twilio_number)
+                .limit(1)
+                .execute()
+            )
+            rows = response.data or []
+            if not rows:
+                return None
+            tenant_id = rows[0].get("id")
+            return str(tenant_id) if tenant_id else None
+
+        return get_cached_tenant_id_for_phone(twilio_number, _load)
 
     def get_transfer_phone_number(self, tenant_id: str) -> str | None:
         response = (
@@ -71,6 +95,105 @@ class TenantRepository:
         if number is None or str(number).strip() == "":
             return None
         return str(number)
+
+    def get_tenant_provisioning_state(self, tenant_id: str) -> TenantProvisioningState | None:
+        """Return tenant fields needed for Twilio number provisioning / retry.
+
+        Note: tenants does not store lat/lng/zip_code — only address and related
+        identity fields are available for retry fallback.
+        """
+        try:
+            response = (
+                self._client.table("tenants")
+                .select(
+                    "id, name, address, timezone, twilio_phone_number, "
+                    "transfer_phone_number, google_place_id"
+                )
+                .eq("id", tenant_id)
+                .limit(1)
+                .execute()
+            )
+        except APIError as exc:
+            raise TenantUpdateError(
+                f"Failed to load tenant provisioning state: {exc}"
+            ) from exc
+
+        rows = response.data or []
+        if not rows:
+            return None
+
+        row = rows[0]
+        twilio_phone = row.get("twilio_phone_number")
+        transfer_phone = row.get("transfer_phone_number")
+        address = row.get("address")
+        google_place_id = row.get("google_place_id")
+        return TenantProvisioningState(
+            tenant_id=str(row["id"]),
+            name=str(row.get("name") or ""),
+            address=str(address) if address is not None and str(address).strip() else None,
+            timezone=str(row.get("timezone") or ""),
+            twilio_phone_number=(
+                str(twilio_phone)
+                if twilio_phone is not None and str(twilio_phone).strip()
+                else None
+            ),
+            transfer_phone_number=(
+                str(transfer_phone)
+                if transfer_phone is not None and str(transfer_phone).strip()
+                else None
+            ),
+            google_place_id=(
+                str(google_place_id)
+                if google_place_id is not None and str(google_place_id).strip()
+                else None
+            ),
+        )
+
+    def update_twilio_phone_number(self, tenant_id: str, phone_number: str) -> None:
+        from app.db.tenant_static_cache import (
+            invalidate_tenant_phone_cache,
+            invalidate_tenant_phone_cache_for_tenant,
+        )
+
+        try:
+            response = (
+                self._client.table("tenants")
+                .update({"twilio_phone_number": phone_number})
+                .eq("id", tenant_id)
+                .execute()
+            )
+        except APIError as exc:
+            raise TenantUpdateError(
+                f"Failed to update twilio_phone_number: {exc}"
+            ) from exc
+
+        rows = response.data or []
+        if not rows:
+            raise TenantNotFoundError(f"Tenant not found: {tenant_id}")
+
+        invalidate_tenant_phone_cache_for_tenant(tenant_id)
+        invalidate_tenant_phone_cache(phone_number)
+
+    def release_twilio_phone_number(
+        self, phone_number: str, except_tenant_id: str
+    ) -> None:
+        """Clear phone_number from other tenants so except_tenant_id can claim it."""
+        from app.db.tenant_static_cache import invalidate_tenant_phone_cache
+
+        try:
+            (
+                self._client.table("tenants")
+                .update({"twilio_phone_number": None})
+                .eq("twilio_phone_number", phone_number)
+                .neq("id", except_tenant_id)
+                .execute()
+            )
+        except APIError as exc:
+            raise TenantUpdateError(
+                f"Failed to release twilio_phone_number: {exc}"
+            ) from exc
+
+        invalidate_tenant_phone_cache(phone_number)
 
     def create_salon_tenant(
         self,
@@ -124,3 +247,115 @@ class TenantRepository:
             address=address,
             timezone=timezone,
         )
+
+    def is_onboarding_complete(self, tenant_id: str) -> bool:
+        from app.db.tenant_static_cache import get_cached_onboarding_complete
+
+        def _load() -> bool:
+            response = (
+                self._client.table("tenants")
+                .select("onboarding_completed_at")
+                .eq("id", tenant_id)
+                .maybe_single()
+                .execute()
+            )
+            row = response.data
+            if not row:
+                return False
+            return row.get("onboarding_completed_at") is not None
+
+        return get_cached_onboarding_complete(tenant_id, _load)
+
+    def get_onboarding_completed_at(self, tenant_id: str) -> str | None:
+        response = (
+            self._client.table("tenants")
+            .select("onboarding_completed_at")
+            .eq("id", tenant_id)
+            .maybe_single()
+            .execute()
+        )
+        row = response.data
+        if not row:
+            return None
+        value = row.get("onboarding_completed_at")
+        return str(value) if value is not None else None
+
+    def list_services(self, tenant_id: str) -> list[dict]:
+        # TODO: services.price column is now unused; drop in a future migration once confirmed safe
+        response = (
+            self._client.table("services")
+            .select(
+                "id, tenant_id, name, duration_minutes, price, price_min, price_max, "
+                "price_unit, category, service_type, requires_consultation, "
+                "included_items, source, is_active, created_at"
+            )
+            .eq("tenant_id", tenant_id)
+            .order("created_at")
+            .execute()
+        )
+        return list(response.data or [])
+
+    def get_amenities(self, tenant_id: str) -> list[str]:
+        response = (
+            self._client.table("tenants")
+            .select("amenities")
+            .eq("id", tenant_id)
+            .maybe_single()
+            .execute()
+        )
+        row = response.data
+        if not row:
+            return []
+        amenities = row.get("amenities") or []
+        return [str(item) for item in amenities]
+
+    def replace_services_bulk(
+        self,
+        tenant_id: str,
+        services: list[dict],
+        amenities: list[str] | None = None,
+    ) -> dict:
+        """Replace all services for a tenant in one RPC transaction."""
+        try:
+            response = self._client.rpc(
+                "replace_tenant_services",
+                {
+                    "p_tenant_id": tenant_id,
+                    "p_services": services,
+                    "p_amenities": amenities or [],
+                },
+            ).execute()
+        except APIError as exc:
+            raise TenantUpdateError(f"Failed to replace services: {exc}") from exc
+
+        row = response.data
+        if isinstance(row, list):
+            row = row[0] if row else None
+        if not isinstance(row, dict):
+            raise TenantUpdateError("replace_tenant_services returned unexpected data")
+        return row
+
+    def update_business_hours(
+        self,
+        tenant_id: str,
+        business_hours: dict,
+    ) -> dict:
+        try:
+            response = self._client.rpc(
+                "update_tenant_business_hours",
+                {
+                    "p_tenant_id": tenant_id,
+                    "p_business_hours": business_hours,
+                },
+            ).execute()
+        except APIError as exc:
+            raise TenantUpdateError(f"Failed to update business hours: {exc}") from exc
+
+        row = response.data
+        if isinstance(row, list):
+            row = row[0] if row else None
+        if not isinstance(row, dict):
+            raise TenantUpdateError(
+                "update_tenant_business_hours returned unexpected data"
+            )
+        return row

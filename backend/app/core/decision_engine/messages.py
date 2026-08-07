@@ -179,10 +179,7 @@ def message_for_info_intent(intent: IntentEnum) -> str:
             "would you like help booking an appointment?"
         )
     if intent == IntentEnum.ASK_PRICE:
-        return (
-            "Pricing varies by service, so it's best to have someone "
-            "give you an exact quote. Would you like to book first?"
-        )
+        return ask_price_which_service_prompt()
     if intent == IntentEnum.ASK_HOURS:
         return (
             "I'll check the exact business hours with someone for you. "
@@ -194,6 +191,17 @@ def message_for_info_intent(intent: IntentEnum) -> str:
             "Would you like help booking an appointment?"
         )
     return fallback_prompt()
+
+
+def ask_price_which_service_prompt() -> str:
+    return "Which service would you like pricing for?"
+
+
+def message_for_service_price(service_name: str, price_text: str) -> str:
+    return (
+        f"{service_name}: {price_text}. "
+        "Would you like help booking an appointment?"
+    )
 
 
 def reselect_slot_prompt(offered_slots: list[str]) -> str:
@@ -225,6 +233,11 @@ def message_for_failure(
     *,
     invalid_field: str | None = None,
 ) -> str:
+    if error_code == ActionErrorCode.ONBOARDING_INCOMPLETE:
+        return (
+            "Sorry, this salon has not finished onboarding yet. "
+            "Please try again later."
+        )
     if command_type == ActionEnum.CREATE_BOOKING:
         match error_code:
             case ActionErrorCode.SLOT_CONFLICT:
@@ -253,5 +266,23 @@ def message_for_failure(
             case ActionErrorCode.SLOT_CONFLICT:
                 return fallback_prompt()
     if command_type == ActionEnum.SEARCH_SLOTS:
-        return "I couldn't find any open times for that — want to try a different day?"
+        match error_code:
+            case ActionErrorCode.UNAVAILABLE:
+                return "We're closed that day — would you like to try a different date?"
+            case _:
+                return "I couldn't find any open times for that — want to try a different day?"
+    if command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
+        match error_code:
+            case ActionErrorCode.VALIDATION_FAILED:
+                return (
+                    "I couldn't find that service. "
+                    "Which service would you like pricing for?"
+                )
+            case ActionErrorCode.SYSTEM_ERROR:
+                return (
+                    "I'm having trouble looking up pricing right now — "
+                    "let me connect you with someone."
+                )
+            case _:
+                return ask_price_which_service_prompt()
     return fallback_prompt()

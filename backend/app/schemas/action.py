@@ -12,7 +12,9 @@ InvalidBookingField = Literal["service", "date", "time", "staff", "phone"]
 class ActionErrorCode(StrEnum):
     SLOT_CONFLICT = "SLOT_CONFLICT"
     VALIDATION_FAILED = "VALIDATION_FAILED"
+    UNAVAILABLE = "UNAVAILABLE"
     SYSTEM_ERROR = "SYSTEM_ERROR"
+    ONBOARDING_INCOMPLETE = "ONBOARDING_INCOMPLETE"
 
 
 class ActionExecutionError(Exception):

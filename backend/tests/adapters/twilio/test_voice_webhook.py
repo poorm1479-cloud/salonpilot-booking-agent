@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import dataclass
 from unittest.mock import AsyncMock, MagicMock
@@ -17,8 +18,12 @@ from app.adapters.twilio.mapper import (
     processing_twiml,
     turn_result_to_twiml,
 )
-from app.adapters.twilio.pending_decisions import pending_decisions
-from app.adapters.twilio.webhook import _gather_retry_counts
+from app.adapters.twilio.gather_retry import gather_retry_store
+from app.adapters.twilio.pending_decisions import (
+    VoiceTurnResultStore,
+    pending_decisions,
+    voice_turn_results,
+)
 from app.auth.twilio_signature import verify_twilio_signature
 from app.core.conversation.orchestrator import ConversationOrchestrator, _DecidedTurn
 from app.core.session_manager.context import SessionContext
@@ -58,6 +63,7 @@ CALL_SID = "CA1234567890abcdef"
 class _FakeTenantRepo:
     tenant_id: str
     transfer_phone: str | None = None
+    onboarding_complete: bool = True
 
     def find_tenant_by_phone_number(self, twilio_number: str) -> str | None:
         if twilio_number == TWILIO_TO:
@@ -68,6 +74,9 @@ class _FakeTenantRepo:
         if tenant_id == self.tenant_id:
             return self.transfer_phone
         return None
+
+    def is_onboarding_complete(self, tenant_id: str) -> bool:
+        return self.onboarding_complete
 
 
 def _voice_form(
@@ -184,10 +193,12 @@ def _decided_turn(
 @pytest.fixture(autouse=True)
 def _clear_voice_state() -> None:
     pending_decisions._entries.clear()
-    _gather_retry_counts.clear()
+    voice_turn_results._entries.clear()
+    gather_retry_store._entries.clear()
     yield
     pending_decisions._entries.clear()
-    _gather_retry_counts.clear()
+    voice_turn_results._entries.clear()
+    gather_retry_store._entries.clear()
     app.dependency_overrides.clear()
 
 
@@ -305,6 +316,7 @@ def test_voice_process_executes_pending_decision() -> None:
         channel="voice",
         user_text=decided.user_text,
         nlu_result=decided.nlu_result,
+        context=decided.context,
         merged_context=decided.merged_context,
     )
 
@@ -321,6 +333,47 @@ def test_voice_process_executes_pending_decision() -> None:
     assert response.status_code == 200
     assert "2 PM is available." in response.text
     orchestrator.execute_decided_turn.assert_awaited_once()
+
+
+def test_voice_process_retry_replays_cached_twiml_without_reexecute() -> None:
+    tenant_id = str(uuid.uuid4())
+    manager = _override_session_manager()
+    context = manager.find_or_create_session(
+        tenant_id,
+        channel="voice",
+        external_id=CALL_SID,
+    )
+
+    decided = _decided_turn(context, with_action=True)
+    orchestrator = MagicMock(spec=ConversationOrchestrator)
+    orchestrator.prepare_decided_turn = AsyncMock(return_value=decided)
+    orchestrator.execute_decided_turn = AsyncMock(
+        return_value=_turn_result("Your appointment is booked."),
+    )
+    app.dependency_overrides[get_conversation_orchestrator] = lambda: orchestrator
+    app.dependency_overrides[get_tenant_repository] = lambda: _FakeTenantRepo(tenant_id)
+    _bypass_twilio_signature()
+
+    gather = client.post("/twilio/voice/gather", data=_voice_form())
+    assert gather.status_code == 200
+    assert PROCESSING_MESSAGE in gather.text
+
+    first = client.post("/twilio/voice/process", data=_voice_form(speech=None))
+    second = client.post("/twilio/voice/process", data=_voice_form(speech=None))
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.text == second.text
+    assert "Your appointment is booked." in first.text
+    orchestrator.execute_decided_turn.assert_awaited_once()
+
+
+def test_voice_turn_result_store_expires() -> None:
+    store = VoiceTurnResultStore(ttl_seconds=0.01)
+    store.set("session-1", "<Response>ok</Response>")
+    assert store.get("session-1") == "<Response>ok</Response>"
+    time.sleep(0.02)
+    assert store.get("session-1") is None
 
 
 def test_voice_gather_no_speech_reprompts_then_hangup() -> None:
@@ -411,6 +464,7 @@ def test_web_debug_still_works_after_orchestrator_split() -> None:
             "is_tenant_member": lambda self, auth_user_id, tenant_id: (
                 auth_user_id == MEMBER_USER and tenant_id == TENANT_ID
             ),
+            "is_onboarding_complete": lambda self, tenant_id: True,
         },
     )()
     app.dependency_overrides[get_tenant_repository] = lambda: fake_repo

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from app.core.session_manager.context import SessionContext
-from app.core.session_manager.store import SessionStore
+from app.core.session_manager.store import SessionStore, TurnLogEntry
 from app.schemas.state import StateSnapshot
 
 
@@ -9,6 +9,8 @@ class MemorySessionStore(SessionStore):
     def __init__(self) -> None:
         self._sessions: dict[str, SessionContext] = {}
         self._meta: dict[str, dict[str, object]] = {}
+        # Optional in-memory turn logs for debug/tests (not durable).
+        self._turn_logs: dict[str, list[TurnLogEntry]] = {}
 
     def create(
         self,
@@ -25,6 +27,7 @@ class MemorySessionStore(SessionStore):
             "updated_at": datetime.now(timezone.utc),
             "ended_at": None,
         }
+        self._turn_logs[context.session_id] = []
         return context
 
     def find_active_session(
@@ -70,6 +73,8 @@ class MemorySessionStore(SessionStore):
         tenant_id: str | None,
         session_id: str,
         state: StateSnapshot,
+        *,
+        turn_log: TurnLogEntry | None = None,
     ) -> SessionContext:
         del tenant_id
         context = self._sessions.get(session_id)
@@ -81,4 +86,6 @@ class MemorySessionStore(SessionStore):
         self._sessions[session_id] = updated
         if session_id in self._meta:
             self._meta[session_id]["updated_at"] = datetime.now(timezone.utc)
+        if turn_log is not None:
+            self._turn_logs.setdefault(session_id, []).append(turn_log)
         return updated

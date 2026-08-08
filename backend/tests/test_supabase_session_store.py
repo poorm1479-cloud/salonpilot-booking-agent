@@ -11,6 +11,7 @@ from supabase import Client
 
 from app.core.session_manager.context import SessionContext
 from app.core.session_manager.manager import SessionManager
+from app.core.session_manager.store import TurnLogEntry
 from app.core.session_manager.supabase_store import SupabaseSessionStore
 from app.schemas.enums.stage import StageEnum
 from app.schemas.state import BookingState, CustomerState, StateSnapshot
@@ -53,12 +54,15 @@ def _require_conversations_turn_index(supabase_client: Client) -> None:
                 "p_conversation_id": "00000000-0000-0000-0000-000000000000",
                 "p_state": {},
                 "p_stage": "START",
+                "p_user_text": "",
+                "p_assistant_text": "",
             },
         ).execute()
     except APIError as exc:
         if exc.code == "PGRST202":
             pytest.skip(
-                "Migration 20250802000009 not applied (persist_turn RPC missing)"
+                "Migration 20250807000014 not applied "
+                "(persist_turn with message logging missing)"
             )
         if exc.code == "P0001" and "conversation not found" in str(exc).lower():
             return
@@ -247,7 +251,18 @@ def test_persist_turn_updates_state_stage_and_increments_turn_index(
         ),
     )
     new_state = _rich_state().model_copy(update={"stage": StageEnum.CONFIRMING})
-    result = session_store.persist_turn(conversation_tenant, session_id, new_state)
+    result = session_store.persist_turn(
+        conversation_tenant,
+        session_id,
+        new_state,
+        turn_log=TurnLogEntry(
+            user_text="Book me in",
+            assistant_text="Confirming your booking",
+            intent="BOOK_APPOINTMENT",
+            entities={"service": {"raw_text": "Haircut", "resolved": "Haircut"}},
+            decision_action="CONFIRM_BOOKING",
+        ),
+    )
     reloaded = session_store.get(session_id)
 
     assert result.turn_index == 4
@@ -256,6 +271,78 @@ def test_persist_turn_updates_state_stage_and_increments_turn_index(
     assert reloaded.turn_index == 4
     assert reloaded.state.stage == StageEnum.CONFIRMING
     assert reloaded.state.booking.service == "Haircut"
+
+
+def test_persist_turn_writes_user_and_assistant_message_rows(
+    session_store: SupabaseSessionStore,
+    conversation_tenant: str,
+    supabase_client: Client,
+) -> None:
+    session_id = str(uuid.uuid4())
+    session_store.create(
+        SessionContext(
+            session_id=session_id,
+            tenant_id=conversation_tenant,
+            turn_index=0,
+            state=StateSnapshot(
+                stage=StageEnum.START,
+                booking=BookingState(),
+                customer=CustomerState(),
+                offered_slots=[],
+            ),
+        ),
+    )
+    new_state = StateSnapshot(
+        stage=StageEnum.COLLECTING_DATE,
+        booking=BookingState(service="Haircut"),
+        customer=CustomerState(),
+        offered_slots=[],
+    )
+    entities = {
+        "service": {
+            "raw_text": "Haircut",
+            "resolved": "Haircut",
+            "confidence": 0.95,
+        }
+    }
+    result = session_store.persist_turn(
+        conversation_tenant,
+        session_id,
+        new_state,
+        turn_log=TurnLogEntry(
+            user_text="I'd like a haircut",
+            assistant_text="What date would you prefer?",
+            intent="BOOK_APPOINTMENT",
+            entities=entities,
+            decision_action=None,
+        ),
+    )
+
+    rows = (
+        supabase_client.table("messages")
+        .select("turn_index, speaker, raw_text, intent, entities, decision_action")
+        .eq("conversation_id", session_id)
+        .order("speaker")
+        .execute()
+    ).data or []
+
+    assert result.turn_index == 1
+    assert len(rows) == 2
+    by_speaker = {row["speaker"]: row for row in rows}
+    user_row = by_speaker["user"]
+    assistant_row = by_speaker["assistant"]
+
+    assert user_row["turn_index"] == 1
+    assert user_row["raw_text"] == "I'd like a haircut"
+    assert user_row["intent"] == "BOOK_APPOINTMENT"
+    assert user_row["entities"] == entities
+    assert user_row["decision_action"] is None
+
+    assert assistant_row["turn_index"] == 1
+    assert assistant_row["raw_text"] == "What date would you prefer?"
+    assert assistant_row["intent"] is None
+    assert assistant_row["entities"] is None
+    assert assistant_row["decision_action"] is None
 
 
 def test_persist_turn_wrong_tenant_raises(
@@ -284,4 +371,9 @@ def test_persist_turn_wrong_tenant_raises(
         offered_slots=[],
     )
     with pytest.raises(ValueError, match="Session not found"):
-        session_store.persist_turn(wrong_tenant, session_id, new_state)
+        session_store.persist_turn(
+            wrong_tenant,
+            session_id,
+            new_state,
+            turn_log=TurnLogEntry(user_text="hi", assistant_text="hello"),
+        )

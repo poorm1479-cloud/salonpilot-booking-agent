@@ -235,15 +235,16 @@ class TenantRepository:
         staff_display_name: str = "Owner",
         google_place_id: str | None = None,
     ) -> CreatedTenant:
-        rpc_payload: dict[str, str] = {
+        # Always send p_google_place_id so PostgREST resolves the single
+        # 6-argument create_salon_tenant signature (avoids PGRST203 overload).
+        rpc_payload: dict[str, str | None] = {
             "p_owner_auth_user_id": owner_auth_user_id,
             "p_name": name,
             "p_address": address,
             "p_timezone": timezone,
             "p_staff_display_name": staff_display_name,
+            "p_google_place_id": google_place_id,
         }
-        if google_place_id:
-            rpc_payload["p_google_place_id"] = google_place_id
 
         try:
             response = self._client.rpc(

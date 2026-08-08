@@ -401,9 +401,10 @@ def create_tenant(
             google_place_id=google_place_id,
         )
     except TenantCreationError as exc:
+        logger.exception("Failed to create tenant via create_salon_tenant RPC")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create tenant",
+            detail=f"Failed to create tenant: {exc}",
         ) from exc
 
     background_tasks.add_task(

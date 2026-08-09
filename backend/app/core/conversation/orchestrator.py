@@ -18,6 +18,7 @@ from app.core.decision_engine.engine import DecisionEngine
 from app.core.nlu.extractor import NLUExtractor
 from app.core.session_manager.context import SessionContext
 from app.core.session_manager.manager import SessionManager
+from app.core.session_manager.store import TurnLogEntry
 from app.schemas.action import ActionSummary
 from app.schemas.decision import DecisionSummary, DecisionType
 from app.schemas.enums.channel import ChannelEnum
@@ -31,6 +32,22 @@ from app.schemas.turn import PerformanceMetrics, TurnMeta, TurnResult
 logger = logging.getLogger(__name__)
 
 _CONVERSATION_HISTORY_MAX_ITEMS = 8
+
+# Stages where the next turn depends on persisted awaiting-selection / confirmation
+# state. With voice latency deferral, deferring these lets the next gather race ahead
+# of persist and skip selection/confirmation branches.
+_STAGES_REQUIRING_SYNC_PERSIST: frozenset[StageEnum] = frozenset(
+    {
+        StageEnum.OFFERING_SLOTS,
+        StageEnum.OFFERING_SERVICES,
+        StageEnum.CONFIRM_CANCEL_SELECT,
+        StageEnum.CONFIRM_CANCEL,
+        StageEnum.CONFIRM_CANCEL_NAME,
+        StageEnum.CONFIRM_BOOKING,
+        StageEnum.CONFIRMING,
+        StageEnum.CONFIRMING_CANCEL,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -228,11 +245,36 @@ class ConversationOrchestrator:
                 merged_context,
             )
             action_ms = self._elapsed_ms(step_start)
+            ran_command = decision.action_command
             decision = self._decision_engine.resolve(
                 merged_context,
-                decision.action_command,
+                ran_command,
                 action_result,
             )
+            # VALIDATE_SERVICE may resolve into SEARCH_SLOTS when date/time
+            # are already present; SEARCH_SLOTS may resolve into CONFIRM_BOOKING
+            # when the requested time is available. Run that follow-up once.
+            if (
+                decision.decision_type == DecisionType.EXECUTE_ACTION
+                and decision.action_command is not None
+                and decision.action_command.command_type != ran_command.command_type
+            ):
+                merged_context = self._apply_booking_decision_patches(
+                    merged_context,
+                    decision,
+                )
+                follow_up = decision.action_command
+                step_start = time.perf_counter()
+                action_result = self._action_executor.execute(
+                    follow_up,
+                    merged_context,
+                )
+                action_ms += self._elapsed_ms(step_start)
+                decision = self._decision_engine.resolve(
+                    merged_context,
+                    follow_up,
+                    action_result,
+                )
 
         step_start = time.perf_counter()
         new_state = self._apply_merged_state(merged_context.state, decision)
@@ -244,17 +286,30 @@ class ConversationOrchestrator:
         text = decision.response_prompt or ""
         new_state = self._append_conversation_history(new_state, user_text, text)
 
-        if background_tasks is not None:
+        turn_log = self._build_turn_log(
+            user_text=user_text,
+            assistant_text=text,
+            nlu_result=nlu_result,
+            decision=decision,
+        )
+
+        require_sync_persist = stage_after in _STAGES_REQUIRING_SYNC_PERSIST
+        if background_tasks is not None and not require_sync_persist:
             background_tasks.add_task(
                 self._persist_turn_safe,
                 context.session_id,
                 new_state,
+                turn_log=turn_log,
             )
             persist_ms = 0.0
             persist_deferred = True
         else:
             step_start = time.perf_counter()
-            self._persist_turn_safe(context.session_id, new_state)
+            self._persist_turn_safe(
+                context.session_id,
+                new_state,
+                turn_log=turn_log,
+            )
             persist_ms = self._elapsed_ms(step_start)
             persist_deferred = False
 
@@ -336,10 +391,27 @@ class ConversationOrchestrator:
             service_name = decision.set_booking_service.strip()
             if service_name:
                 updates["booking"] = state.booking.model_copy(
-                    update={"service": service_name},
+                    update={
+                        "service": service_name,
+                        "confirmed_service_name": service_name,
+                    },
                 )
         if decision.clear_offered_services:
             updates["offered_services"] = []
+        if decision.offered_slots is not None:
+            updates["offered_slots"] = list(decision.offered_slots)
+        if decision.clear_offered_slots:
+            updates["offered_slots"] = []
+            # Keep selected_slot_id when this patch also selects a slot.
+            if decision.selected_slot_id is None:
+                updates["selected_slot_id"] = None
+        if decision.selected_slot_id is not None:
+            booking_base = updates.get("booking", state.booking)
+            updates["selected_slot_id"] = decision.selected_slot_id
+            updates["booking"] = booking_from_offered_slot_id(
+                decision.selected_slot_id,
+                booking_base,
+            )
         if not updates:
             return context
         return context.model_copy(
@@ -367,7 +439,10 @@ class ConversationOrchestrator:
                 state = state.model_copy(
                     update={
                         "booking": state.booking.model_copy(
-                            update={"service": service_name},
+                            update={
+                                "service": service_name,
+                                "confirmed_service_name": service_name,
+                            },
                         ),
                     },
                 )
@@ -492,9 +567,44 @@ class ConversationOrchestrator:
             history = history[-_CONVERSATION_HISTORY_MAX_ITEMS:]
         return state.model_copy(update={"conversation_history": history})
 
-    def _persist_turn_safe(self, session_id: str, state: StateSnapshot) -> None:
+    @staticmethod
+    def _build_turn_log(
+        *,
+        user_text: str,
+        assistant_text: str,
+        nlu_result: NluResult,
+        decision: DecisionSummary,
+    ) -> TurnLogEntry:
+        entities_payload = {
+            key: value.model_dump(mode="json")
+            for key, value in nlu_result.entities.items()
+        }
+        decision_action = (
+            str(decision.action_command.command_type)
+            if decision.action_command is not None
+            else None
+        )
+        return TurnLogEntry(
+            user_text=user_text,
+            assistant_text=assistant_text,
+            intent=str(nlu_result.intent),
+            entities=entities_payload or None,
+            decision_action=decision_action,
+        )
+
+    def _persist_turn_safe(
+        self,
+        session_id: str,
+        state: StateSnapshot,
+        *,
+        turn_log: TurnLogEntry | None = None,
+    ) -> None:
         try:
-            self._session_manager.persist_turn(session_id, state)
+            self._session_manager.persist_turn(
+                session_id,
+                state,
+                turn_log=turn_log,
+            )
         except Exception:
             logger.warning(
                 "persist_turn failed, retrying once for session %s",
@@ -502,7 +612,11 @@ class ConversationOrchestrator:
                 exc_info=True,
             )
             try:
-                self._session_manager.persist_turn(session_id, state)
+                self._session_manager.persist_turn(
+                    session_id,
+                    state,
+                    turn_log=turn_log,
+                )
             except Exception:
                 logger.error(
                     "persist_turn failed after retry for session %s — "

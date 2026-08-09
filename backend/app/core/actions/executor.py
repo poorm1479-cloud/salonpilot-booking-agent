@@ -31,11 +31,13 @@ class ActionExecutor:
 
         if command_type in {
             ActionEnum.SEARCH_SLOTS,
+            ActionEnum.RECOMMEND_SLOTS,
             ActionEnum.CONFIRM_BOOKING,
             ActionEnum.CREATE_BOOKING,
             ActionEnum.FIND_CANCELABLE_BOOKING,
             ActionEnum.CANCEL_BOOKING,
             ActionEnum.LOOKUP_SERVICE_PRICE,
+            ActionEnum.VALIDATE_SERVICE,
         }:
             return self._booking.execute(command_type, context, input_data, started)
 
@@ -97,12 +99,14 @@ class ActionExecutor:
             ActionEnum.ASK_DATE,
             ActionEnum.ASK_TIME,
             ActionEnum.SEARCH_SLOTS,
+            ActionEnum.RECOMMEND_SLOTS,
             ActionEnum.OFFER_SLOTS,
             ActionEnum.CONFIRM_BOOKING,
             ActionEnum.CREATE_BOOKING,
             ActionEnum.FIND_CANCELABLE_BOOKING,
             ActionEnum.CANCEL_BOOKING,
             ActionEnum.LOOKUP_SERVICE_PRICE,
+            ActionEnum.VALIDATE_SERVICE,
         }:
             payload["booking"] = state.booking.model_dump()
         if command_type == ActionEnum.TRANSFER_AGENT:

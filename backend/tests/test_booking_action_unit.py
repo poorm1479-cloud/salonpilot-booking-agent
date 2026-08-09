@@ -234,6 +234,53 @@ def test_lookup_service_price_ambiguous_services_unit():
     assert len(summary.result_summary["ambiguous_services"]) == 2
 
 
+def test_validate_service_unique_unit():
+    repo = _stub_repo()
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.VALIDATE_SERVICE,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert summary.result_summary == {"service": "Haircut"}
+    repo.find_service_by_name.assert_called_once()
+
+
+def test_validate_service_ambiguous_services_unit():
+    repo = _stub_repo()
+    repo.find_service_by_name.return_value = None
+    repo.find_services_by_partial_name.return_value = [
+        ServiceRecord(
+            id="svc-men",
+            name="Men's Haircut",
+            duration_minutes=30,
+            price_min=30.0,
+            price_max=30.0,
+            price_unit="fixed",
+        ),
+        ServiceRecord(
+            id="svc-women",
+            name="Women's Haircut",
+            duration_minutes=45,
+            price_min=60.0,
+            price_max=60.0,
+            price_unit="fixed",
+        ),
+    ]
+    action = BookingAction(repo)
+    summary = action.execute(
+        ActionEnum.VALIDATE_SERVICE,
+        _context(),
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert "ambiguous_services" in summary.result_summary
+    assert len(summary.result_summary["ambiguous_services"]) == 2
+
+
 def test_create_booking_success_unit():
     repo = _stub_repo()
     repo.create_booking.return_value = BookingRecord(
@@ -339,7 +386,7 @@ def test_search_slots_closed_day_unavailable_unit():
     assert summary.error == "Salon is closed on this day"
 
 
-def test_search_slots_open_but_full_validation_failed_unit():
+def test_search_slots_open_but_full_fully_booked_unit():
     repo = _stub_repo()
     repo.get_tenant_business_hours.return_value = None  # fallback open hours
     repo.find_available_slots.return_value = []
@@ -351,9 +398,61 @@ def test_search_slots_open_but_full_validation_failed_unit():
         time.perf_counter(),
     )
     assert summary.success is False
-    assert summary.error_code == ActionErrorCode.VALIDATION_FAILED
-    assert summary.invalid_field == "time"
-    assert summary.error == "No slots returned"
+    assert summary.error_code == ActionErrorCode.FULLY_BOOKED
+    assert summary.invalid_field is None
+    assert summary.error == "No availability that day"
+
+
+def test_search_slots_exact_requested_time_returns_only_match_unit():
+    repo = _stub_repo()
+    day = _future_date()
+    repo.find_available_slots.return_value = [
+        SlotCandidate(date=day, time=f"{hour:02d}:00", staff="Alex")
+        for hour in range(10, 18)
+    ]
+    action = BookingAction(repo)
+    context = _context()
+    context.state.booking.time = "14:00"
+    summary = action.execute(
+        ActionEnum.SEARCH_SLOTS,
+        context,
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert summary.result_summary == [
+        {"date": day, "time": "14:00", "staff": "Alex"},
+    ]
+
+
+def test_search_slots_nearby_when_requested_time_unavailable_unit():
+    repo = _stub_repo()
+    day = _future_date()
+    # No 14:00 — closest should be 13:00, 15:00, and 12:00.
+    repo.find_available_slots.return_value = [
+        SlotCandidate(date=day, time="10:00", staff="Alex"),
+        SlotCandidate(date=day, time="12:00", staff="Alex"),
+        SlotCandidate(date=day, time="13:00", staff="Alex"),
+        SlotCandidate(date=day, time="15:00", staff="Alex"),
+        SlotCandidate(date=day, time="16:00", staff="Alex"),
+        SlotCandidate(date=day, time="17:00", staff="Alex"),
+    ]
+    action = BookingAction(repo)
+    context = _context()
+    context.state.booking.time = "14:00"
+    summary = action.execute(
+        ActionEnum.SEARCH_SLOTS,
+        context,
+        {},
+        time.perf_counter(),
+    )
+    assert summary.success is True
+    assert isinstance(summary.result_summary, list)
+    assert [slot["time"] for slot in summary.result_summary] == [
+        "12:00",
+        "13:00",
+        "15:00",
+    ]
 
 
 def test_create_booking_slot_conflict_unit():

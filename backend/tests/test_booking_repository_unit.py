@@ -1,6 +1,6 @@
 """Unit tests for BookingRepository.find_available_slots day_hours handling."""
 
-from datetime import date, time
+from datetime import date, datetime, time, timezone, tzinfo
 from unittest.mock import MagicMock
 
 from app.db.booking_repository import BookingRepository
@@ -14,6 +14,20 @@ def _repo_with_empty_bookings() -> BookingRepository:
         client.table.return_value.select.return_value.eq.return_value.eq.return_value.in_.return_value.lt.return_value.gt.return_value.execute
     ).return_value = empty
     return BookingRepository(client)
+
+
+# Fixed UTC instant for past-slot filtering: 2026-08-05 14:00 UTC.
+_FROZEN_UTC = datetime(2026, 8, 5, 14, 0, 0, tzinfo=timezone.utc)
+
+
+class _FixedDatetime(datetime):
+    """Stub so booking_repository.datetime.now(tz) is frozen without freezegun."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:
+        if tz is None:
+            return _FROZEN_UTC.replace(tzinfo=None)
+        return _FROZEN_UTC.astimezone(tz)
 
 
 def test_find_available_slots_closed_day_returns_empty():
@@ -31,13 +45,15 @@ def test_find_available_slots_closed_day_returns_empty():
     repo._client.table.assert_not_called()
 
 
-def test_find_available_slots_custom_day_hours_narrows_window():
+def test_find_available_slots_custom_day_hours_narrows_window(monkeypatch):
+    # Freeze "now" to a future calendar day so today's past-slot filter is inert.
+    monkeypatch.setattr("app.db.booking_repository.datetime", _FixedDatetime)
     repo = _repo_with_empty_bookings()
     slots = repo.find_available_slots(
         "tenant-1",
         "staff-1",
         60,
-        date(2026, 8, 5),
+        date(2026, 8, 6),
         "Alex",
         "UTC",
         (time(10, 0), time(12, 0)),
@@ -46,7 +62,43 @@ def test_find_available_slots_custom_day_hours_narrows_window():
     # 60-minute service, 30-min granularity, window 10:00–12:00 → starts at 10:00, 10:30, 11:00
     assert times == ["10:00", "10:30", "11:00"]
     assert all(slot.staff == "Alex" for slot in slots)
-    assert all(slot.date == "2026-08-05" for slot in slots)
+    assert all(slot.date == "2026-08-06" for slot in slots)
+
+
+def test_find_available_slots_skips_past_times_for_today(monkeypatch):
+    monkeypatch.setattr("app.db.booking_repository.datetime", _FixedDatetime)
+    repo = _repo_with_empty_bookings()
+    slots = repo.find_available_slots(
+        "tenant-1",
+        "staff-1",
+        60,
+        date(2026, 8, 5),
+        "Alex",
+        "UTC",
+        (time(10, 0), time(17, 0)),
+    )
+    times = [slot.time for slot in slots]
+    # Frozen now is 14:00 UTC; morning slots must be excluded.
+    assert "10:00" not in times
+    assert "13:30" not in times
+    assert times[0] == "14:00"
+    assert "16:00" in times
+
+
+def test_find_available_slots_future_date_keeps_morning_slots(monkeypatch):
+    monkeypatch.setattr("app.db.booking_repository.datetime", _FixedDatetime)
+    repo = _repo_with_empty_bookings()
+    slots = repo.find_available_slots(
+        "tenant-1",
+        "staff-1",
+        60,
+        date(2026, 8, 6),
+        "Alex",
+        "UTC",
+        (time(10, 0), time(12, 0)),
+    )
+    times = [slot.time for slot in slots]
+    assert times == ["10:00", "10:30", "11:00"]
 
 
 def test_get_services_by_ids_empty_skips_query():

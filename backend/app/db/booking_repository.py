@@ -306,8 +306,13 @@ class BookingRepository:
         close_local = datetime.combine(target_date, close_time, tzinfo=tz)
         step = timedelta(minutes=SLOT_GRANULARITY_MINUTES)
         duration = timedelta(minutes=service_duration_minutes)
+        now_local = datetime.now(tz)
+        skip_past = target_date == now_local.date()
 
         while slot_start_local + duration <= close_local:
+            if skip_past and slot_start_local < now_local:
+                slot_start_local += step
+                continue
             slot_end_local = slot_start_local + duration
             start_utc = slot_start_local.astimezone(timezone.utc)
             end_utc = slot_end_local.astimezone(timezone.utc)

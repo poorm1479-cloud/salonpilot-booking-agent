@@ -1,6 +1,6 @@
 import logging
 import time
-from datetime import date, datetime, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 from zoneinfo import ZoneInfo
@@ -12,6 +12,7 @@ from app.db.booking_repository import (
     BookingNotFoundError,
     BookingRepository,
     ServiceRecord,
+    SlotCandidate,
     SlotConflictError,
 )
 from app.db.tenant_timezone_cache import get_cached_tenant_timezone
@@ -30,13 +31,19 @@ logger = logging.getLogger(__name__)
 _BOOKING_COMMANDS = frozenset(
     {
         ActionEnum.SEARCH_SLOTS,
+        ActionEnum.RECOMMEND_SLOTS,
         ActionEnum.CONFIRM_BOOKING,
         ActionEnum.CREATE_BOOKING,
         ActionEnum.FIND_CANCELABLE_BOOKING,
         ActionEnum.CANCEL_BOOKING,
         ActionEnum.LOOKUP_SERVICE_PRICE,
+        ActionEnum.VALIDATE_SERVICE,
     }
 )
+_RECOMMEND_HORIZON_DAYS = 14
+_RECOMMEND_MAX_SLOTS = 5
+_SEARCH_NEARBY_MAX_SLOTS = 3
+
 
 
 class AmbiguousServiceError(Exception):
@@ -65,6 +72,8 @@ class BookingAction:
         try:
             if command_type == ActionEnum.SEARCH_SLOTS:
                 result = self.search_slots(context)
+            elif command_type == ActionEnum.RECOMMEND_SLOTS:
+                result = self.recommend_slots(context)
             elif command_type == ActionEnum.CONFIRM_BOOKING:
                 result = self.confirm_booking_preview(context)
             elif command_type == ActionEnum.CREATE_BOOKING:
@@ -73,6 +82,8 @@ class BookingAction:
                 result = self.find_cancelable_booking_for_confirmation(context)
             elif command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
                 result = self.lookup_service_price(context)
+            elif command_type == ActionEnum.VALIDATE_SERVICE:
+                result = self.validate_service(context)
             else:
                 booking_id = context.state.pending_cancel_booking_id
                 result = self.cancel_booking(context, booking_id)
@@ -80,7 +91,9 @@ class BookingAction:
             duration_ms = int((time.perf_counter() - started) * 1000)
             if command_type in (
                 ActionEnum.SEARCH_SLOTS,
+                ActionEnum.RECOMMEND_SLOTS,
                 ActionEnum.LOOKUP_SERVICE_PRICE,
+                ActionEnum.VALIDATE_SERVICE,
             ):
                 return ActionSummary(
                     command_type=command_type,
@@ -171,14 +184,52 @@ class BookingAction:
                     error_code=ActionErrorCode.UNAVAILABLE,
                 )
             raise ActionExecutionError(
-                "No slots returned",
-                error_code=ActionErrorCode.VALIDATION_FAILED,
-                invalid_field="time",
+                "No availability that day",
+                error_code=ActionErrorCode.FULLY_BOOKED,
             )
+        selected = self._select_slots_for_requested_time(slots, booking.time or "")
         return [
             {"date": slot.date, "time": slot.time, "staff": slot.staff}
-            for slot in slots
+            for slot in selected
         ]
+
+    def recommend_slots(self, context: SessionContext) -> list[dict[str, str]]:
+        """Find the soonest day (within horizon) that still has open slots."""
+        booking = context.state.booking
+        self._require_fields(booking, service=True)
+        tenant_id = self._require_tenant_id(context)
+        timezone_name = self._require_tenant_timezone(tenant_id)
+        service = self._resolve_service(tenant_id, booking)
+        staff = self._resolve_staff(tenant_id)
+        business_hours = self._repository.get_tenant_business_hours(tenant_id)
+        tz = ZoneInfo(timezone_name)
+        today = datetime.now(tz).date()
+
+        for offset in range(0, _RECOMMEND_HORIZON_DAYS + 1):
+            target_date = today + timedelta(days=offset)
+            day_hours = resolve_day_hours(business_hours, target_date)
+            if day_hours is None:
+                continue
+            slots = self._repository.find_available_slots(
+                tenant_id,
+                staff.id,
+                service.duration_minutes,
+                target_date,
+                staff.name,
+                timezone_name,
+                day_hours,
+            )
+            if slots:
+                limited = slots[:_RECOMMEND_MAX_SLOTS]
+                return [
+                    {"date": slot.date, "time": slot.time, "staff": slot.staff}
+                    for slot in limited
+                ]
+
+        raise ActionExecutionError(
+            "No availability in recommendation horizon",
+            error_code=ActionErrorCode.FULLY_BOOKED,
+        )
 
     def confirm_booking_preview(self, context: SessionContext) -> dict[str, Any]:
         """Validate booking fields and return a preview without writing to the DB."""
@@ -321,6 +372,13 @@ class BookingAction:
             "duration_minutes": str(service.duration_minutes),
         }
 
+    def validate_service(self, context: SessionContext) -> dict[str, str]:
+        """Resolve booking.service against the catalog (no DB writes / no price)."""
+        booking = context.state.booking
+        tenant_id = self._require_tenant_id(context)
+        service = self._resolve_service(tenant_id, booking)
+        return {"service": service.name}
+
     @staticmethod
     def _resolve_tzinfo(timezone_name: str) -> tzinfo:
         normalized = timezone_name.strip()
@@ -415,6 +473,44 @@ class BookingAction:
                 error_code=ActionErrorCode.SYSTEM_ERROR,
             )
         return raw.strip()
+
+    @staticmethod
+    def _time_to_minutes(time_text: str) -> int | None:
+        normalized = time_text.strip()
+        if len(normalized) >= 5 and normalized[2] == ":":
+            normalized = normalized[:5]
+        try:
+            parsed = datetime.strptime(normalized, "%H:%M")
+        except ValueError:
+            return None
+        return parsed.hour * 60 + parsed.minute
+
+    @classmethod
+    def _select_slots_for_requested_time(
+        cls,
+        slots: list[SlotCandidate],
+        requested_time: str,
+    ) -> list[SlotCandidate]:
+        """Return the exact match, or the nearest nearby openings."""
+        requested_minutes = cls._time_to_minutes(requested_time)
+        if requested_minutes is None:
+            return slots[:_SEARCH_NEARBY_MAX_SLOTS]
+
+        for slot in slots:
+            slot_minutes = cls._time_to_minutes(slot.time)
+            if slot_minutes == requested_minutes:
+                return [slot]
+
+        ranked = sorted(
+            slots,
+            key=lambda slot: (
+                abs((cls._time_to_minutes(slot.time) or 0) - requested_minutes),
+                cls._time_to_minutes(slot.time) or 0,
+            ),
+        )
+        nearest = ranked[:_SEARCH_NEARBY_MAX_SLOTS]
+        nearest.sort(key=lambda slot: cls._time_to_minutes(slot.time) or 0)
+        return nearest
 
     @staticmethod
     def _parse_booking_date(booking: BookingState) -> date:

@@ -4,6 +4,7 @@ export type ActionErrorCode =
   | "SLOT_CONFLICT"
   | "VALIDATION_FAILED"
   | "UNAVAILABLE"
+  | "FULLY_BOOKED"
   | "SYSTEM_ERROR"
   | "ONBOARDING_INCOMPLETE";
 

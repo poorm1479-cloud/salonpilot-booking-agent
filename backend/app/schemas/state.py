@@ -6,6 +6,8 @@ from app.schemas.enums.stage import StageEnum
 
 class BookingState(BaseModel):
     service: str | None = None
+    # Catalog-verified service name; skip re-validation while this matches service.
+    confirmed_service_name: str | None = None
     date: str | None = None
     time: str | None = None
     staff: str | None = None

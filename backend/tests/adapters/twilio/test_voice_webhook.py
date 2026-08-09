@@ -11,12 +11,17 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.adapters.twilio.mapper import (
+    GATHER_TIMEOUT_SECONDS,
+    NO_INPUT_PRESENCE_PROMPT,
     NO_INPUT_PROMPT,
     PROCESSING_MESSAGE,
+    SENTENCE_BREAK_TIME,
+    VOICE_NAME,
     greeting_twiml,
     no_input_twiml,
     processing_twiml,
     turn_result_to_twiml,
+    _to_ssml,
 )
 from app.adapters.twilio.gather_retry import gather_retry_store
 from app.adapters.twilio.pending_decisions import (
@@ -24,6 +29,7 @@ from app.adapters.twilio.pending_decisions import (
     pending_decisions,
     voice_turn_results,
 )
+from app.adapters.twilio.webhook import MAX_NO_INPUT_RETRIES
 from app.auth.twilio_signature import verify_twilio_signature
 from app.core.conversation.orchestrator import ConversationOrchestrator, _DecidedTurn
 from app.core.session_manager.context import SessionContext
@@ -224,7 +230,8 @@ def test_voice_start_returns_greeting_and_gather() -> None:
     assert "<Gather" in body
     assert 'input="speech"' in body
     assert "/twilio/voice/gather" in body
-    assert "booking assistant" in body
+    assert "Thanks for calling" in body
+    assert "book, change, or cancel" in body
 
 
 def test_voice_gather_without_action_returns_direct_response() -> None:
@@ -368,6 +375,46 @@ def test_voice_process_retry_replays_cached_twiml_without_reexecute() -> None:
     orchestrator.execute_decided_turn.assert_awaited_once()
 
 
+def test_voice_process_second_action_turn_does_not_replay_first_cache() -> None:
+    """Regression: cache must not shadow a new pending decision on later turns."""
+    tenant_id = str(uuid.uuid4())
+    manager = _override_session_manager()
+    context = manager.find_or_create_session(
+        tenant_id,
+        channel="voice",
+        external_id=CALL_SID,
+    )
+
+    first_decided = _decided_turn(context, with_action=True)
+    second_decided = _decided_turn(context, with_action=True)
+    orchestrator = MagicMock(spec=ConversationOrchestrator)
+    orchestrator.prepare_decided_turn = AsyncMock(
+        side_effect=[first_decided, second_decided],
+    )
+    orchestrator.execute_decided_turn = AsyncMock(
+        side_effect=[
+            _turn_result("Which service would you like to book?"),
+            _turn_result(
+                "We're closed that day — would you like to try a different date, "
+                "or should I recommend one?"
+            ),
+        ],
+    )
+    app.dependency_overrides[get_conversation_orchestrator] = lambda: orchestrator
+    app.dependency_overrides[get_tenant_repository] = lambda: _FakeTenantRepo(tenant_id)
+    _bypass_twilio_signature()
+
+    assert client.post("/twilio/voice/gather", data=_voice_form()).status_code == 200
+    first = client.post("/twilio/voice/process", data=_voice_form(speech=None))
+    assert "Which service would you like to book?" in first.text
+
+    assert client.post("/twilio/voice/gather", data=_voice_form()).status_code == 200
+    second = client.post("/twilio/voice/process", data=_voice_form(speech=None))
+    assert "We're closed that day" in second.text
+    assert "Which service would you like to book?" not in second.text
+    assert orchestrator.execute_decided_turn.await_count == 2
+
+
 def test_voice_turn_result_store_expires() -> None:
     store = VoiceTurnResultStore(ttl_seconds=0.01)
     store.set("session-1", "<Response>ok</Response>")
@@ -385,6 +432,7 @@ def test_voice_gather_no_speech_reprompts_then_hangup() -> None:
     )
     app.dependency_overrides[get_tenant_repository] = lambda: _FakeTenantRepo(tenant_id)
     _bypass_twilio_signature()
+    gather_retry_store.reset(CALL_SID)
 
     first = client.post(
         "/twilio/voice/gather",
@@ -392,18 +440,22 @@ def test_voice_gather_no_speech_reprompts_then_hangup() -> None:
     )
     assert NO_INPUT_PROMPT in first.text
     assert "<Gather" in first.text
+    assert f'timeout="{GATHER_TIMEOUT_SECONDS}"' in first.text
 
     second = client.post(
         "/twilio/voice/gather",
         data=_voice_form(speech=""),
     )
-    assert NO_INPUT_PROMPT in second.text
+    assert NO_INPUT_PRESENCE_PROMPT in second.text
+    assert "<Gather" in second.text
 
     third = client.post(
         "/twilio/voice/gather",
         data=_voice_form(speech=""),
     )
     assert "<Hangup" in third.text
+    assert "I haven't heard back from you" in third.text
+    assert "Feel free to call again anytime" in third.text
 
 
 def test_mapper_completed_cancelled_hangup() -> None:
@@ -412,7 +464,8 @@ def test_mapper_completed_cancelled_hangup() -> None:
             _turn_result("Your booking is complete.", stage=stage),
         )
         assert "<Hangup" in twiml
-        assert "please call again" in twiml
+        assert "just give us a call" in twiml
+        assert f'voice="{VOICE_NAME}"' in twiml
 
 
 def test_mapper_transferred_dials_or_apologizes() -> None:
@@ -422,38 +475,93 @@ def test_mapper_transferred_dials_or_apologizes() -> None:
     )
     assert "<Dial" in with_dial
     assert "+15559998888" in with_dial
+    assert f'voice="{VOICE_NAME}"' in with_dial
 
     without_dial = turn_result_to_twiml(
         _turn_result("Transferring you.", stage=StageEnum.TRANSFERRED),
         transfer_phone_number=None,
     )
     assert "<Hangup" in without_dial
-    assert "cannot connect you to a staff member" in without_dial
+    assert "can't connect you to a staff member" in without_dial
+    assert f'voice="{VOICE_NAME}"' in without_dial
 
 
 def test_mapper_continues_conversation_with_gather() -> None:
     twiml = turn_result_to_twiml(_turn_result("What date works for you?"))
     assert "<Gather" in twiml
     assert "What date works for you?" in twiml
+    assert f'timeout="{GATHER_TIMEOUT_SECONDS}"' in twiml
+    assert 'actionOnEmptyResult="true"' in twiml
+    assert f'voice="{VOICE_NAME}"' in twiml
     assert "<Hangup" not in twiml
+
+
+def test_to_ssml_inserts_breaks_and_escapes_ampersand() -> None:
+    ssml = _to_ssml("Ready to book Cut & Style. Just say yes or no.")
+    assert f'<break time="{SENTENCE_BREAK_TIME}"/>' in ssml
+    assert "Cut &amp; Style." in ssml
+    assert "<speak>" not in ssml
+    assert "&lt;break" not in ssml
+
+
+def test_mapper_say_emits_real_break_elements_not_escaped_tags() -> None:
+    twiml = turn_result_to_twiml(
+        _turn_result("Ready to book Cut & Style. Just say yes or no.")
+    )
+    assert f'<break time="{SENTENCE_BREAK_TIME}"' in twiml
+    assert "&lt;break" not in twiml
+    assert "Cut &amp; Style." in twiml
+    assert "Just say yes or no." in twiml
+    assert "<speak>" not in twiml
 
 
 def test_processing_twiml_contains_redirect() -> None:
     twiml = processing_twiml()
     assert PROCESSING_MESSAGE in twiml
     assert "/twilio/voice/process" in twiml
+    assert f'voice="{VOICE_NAME}"' in twiml
 
 
 def test_greeting_twiml_contains_gather() -> None:
     twiml = greeting_twiml("Hello")
     assert "Hello" in twiml
     assert "<Gather" in twiml
+    assert f'timeout="{GATHER_TIMEOUT_SECONDS}"' in twiml
+    assert 'actionOnEmptyResult="true"' in twiml
+    assert f'voice="{VOICE_NAME}"' in twiml
+    assert GATHER_TIMEOUT_SECONDS == 8
+    assert MAX_NO_INPUT_RETRIES == 2
 
 
 def test_no_input_twiml_retry_limit() -> None:
-    assert "<Gather" in no_input_twiml(1)
-    assert "<Gather" in no_input_twiml(2)
-    assert "<Hangup" in no_input_twiml(3)
+    first = no_input_twiml(1)
+    second = no_input_twiml(2)
+    hangup = no_input_twiml(3)
+
+    assert "<Gather" in first
+    assert NO_INPUT_PROMPT in first
+    assert NO_INPUT_PRESENCE_PROMPT not in first
+    assert f'timeout="{GATHER_TIMEOUT_SECONDS}"' in first
+    assert 'actionOnEmptyResult="true"' in first
+    assert f'voice="{VOICE_NAME}"' in first
+
+    assert "<Gather" in second
+    assert NO_INPUT_PRESENCE_PROMPT in second
+    assert 'actionOnEmptyResult="true"' in second
+    assert f'voice="{VOICE_NAME}"' in second
+
+    assert "<Hangup" in hangup
+    assert "I haven't heard back from you" in hangup
+    assert "Feel free to call again anytime" in hangup
+    assert "<Gather" not in hangup
+    assert f'voice="{VOICE_NAME}"' in hangup
+    assert f'<break time="{SENTENCE_BREAK_TIME}"' in hangup
+
+def test_no_input_twiml_respects_max_retries_override() -> None:
+    assert "<Gather" in no_input_twiml(2, max_retries=2)
+    assert "<Hangup" in no_input_twiml(3, max_retries=2)
+    assert "<Gather" in no_input_twiml(3, max_retries=3)
+    assert "<Hangup" in no_input_twiml(4, max_retries=3)
 
 
 def test_web_debug_still_works_after_orchestrator_split() -> None:

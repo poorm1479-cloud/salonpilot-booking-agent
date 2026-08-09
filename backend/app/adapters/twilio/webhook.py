@@ -34,8 +34,8 @@ router = APIRouter(prefix="/twilio", tags=["twilio"])
 
 VOICE_CHANNEL = "voice"
 VOICE_GREETING = (
-    "Hello, this is the booking assistant. "
-    "Please tell me if you'd like to book, change, or cancel an appointment."
+    "Hi! Thanks for calling — I can help you book, change, or cancel "
+    "an appointment. What would you like to do?"
 )
 ONBOARDING_INCOMPLETE_MESSAGE = (
     "Sorry, this salon has not finished onboarding yet. "
@@ -312,12 +312,15 @@ async def voice_process(
             error_twiml("Sorry, we couldn't find your call session. Please call again."),
         )
 
-    cached = voice_turn_results.get(context.session_id)
-    if cached is not None:
-        return _twiml_xml(cached)
-
+    # Prefer a fresh pending decision over any cached TwiML. Caching exists only
+    # for Twilio webhook retries of the *same* process after execute succeeded;
+    # checking cache first caused later turns (e.g. SEARCH_SLOTS) to replay an
+    # earlier response such as "Which service would you like to book?".
     pending = pending_decisions.pop(context.session_id)
     if pending is None:
+        cached = voice_turn_results.get(context.session_id)
+        if cached is not None:
+            return _twiml_xml(cached)
         return _twiml_xml(
             error_twiml("Sorry, we couldn't find your pending request. Please try again."),
         )

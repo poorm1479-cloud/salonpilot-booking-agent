@@ -13,9 +13,7 @@ from app.core.decision_engine.conditions import (
 from app.core.decision_engine.policy.shared import PolicyShared
 from app.core.decision_engine.rules import ConversationRule
 from app.core.session_manager.context import SessionContext
-from app.schemas.action import ActionCommand
 from app.schemas.decision import DecisionSummary, DecisionType
-from app.schemas.enums.action import ActionEnum
 from app.schemas.enums.stage import StageEnum
 from app.schemas.nlu import NluResult
 from app.schemas.state import StateSnapshot
@@ -75,7 +73,12 @@ class ServiceSelectionFlow:
             )
 
         service_name = str(selected.get("name") or "").strip()
-        booking = merged_state.booking.model_copy(update={"service": service_name})
+        booking = merged_state.booking.model_copy(
+            update={
+                "service": service_name,
+                "confirmed_service_name": service_name,
+            },
+        )
         merged_state = merged_state.model_copy(
             update={
                 "booking": booking,
@@ -83,8 +86,8 @@ class ServiceSelectionFlow:
             },
         )
 
-        # SEARCH_SLOTS only becomes ambiguous when date+time are already known;
-        # LOOKUP_SERVICE_PRICE can be ambiguous with service alone.
+        # When date+time are already known (rare mid-flow service change), search
+        # slots. Otherwise ask for date — do not auto lookup price here.
         if has_date(booking) and has_time(booking):
             decision = self._booking_flow.decide_booking_flow(
                 context,
@@ -99,13 +102,13 @@ class ServiceSelectionFlow:
                 },
             )
 
-        return DecisionSummary(
-            decision_type=DecisionType.EXECUTE_ACTION,
-            reason="Service selected; looking up price",
-            had_action=True,
-            action_command=ActionCommand(
-                command_type=ActionEnum.LOOKUP_SERVICE_PRICE,
-            ),
-            set_booking_service=service_name,
-            clear_offered_services=True,
+        return self._shared.from_rule(
+            ConversationRule.ASK_DATE,
+            "Service selected; date missing",
+            merged_state,
+        ).model_copy(
+            update={
+                "set_booking_service": service_name,
+                "clear_offered_services": True,
+            },
         )

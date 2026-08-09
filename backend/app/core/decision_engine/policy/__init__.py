@@ -3,7 +3,10 @@
 from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
     ambiguous_services_from_action_result,
+    booking_from_offered_slot_id,
+    has_date,
     has_service,
+    has_time,
     is_awaiting_booking_confirmation,
     is_awaiting_cancel_confirmation,
     is_awaiting_cancel_name_confirmation,
@@ -13,6 +16,7 @@ from app.core.decision_engine.conditions import (
     is_awaiting_service_selection,
     is_awaiting_slot_selection,
     offered_slots_from_action_result,
+    parse_offered_slot_id,
 )
 from app.core.decision_engine.policy.booking_flow import BookingFlow
 from app.core.decision_engine.policy.cancel_flow import CancelFlow
@@ -225,7 +229,9 @@ class DecisionPolicy:
         ambiguous = ambiguous_services_from_action_result(action_result.result_summary)
         if ambiguous is not None and action_result.command_type in (
             ActionEnum.SEARCH_SLOTS,
+            ActionEnum.RECOMMEND_SLOTS,
             ActionEnum.LOOKUP_SERVICE_PRICE,
+            ActionEnum.VALIDATE_SERVICE,
         ):
             return DecisionSummary(
                 decision_type=DecisionType.ASK_MORE_INFO,
@@ -235,6 +241,47 @@ class DecisionPolicy:
                 response_prompt=messages.offer_services_prompt(ambiguous),
                 next_stage=StageEnum.OFFERING_SERVICES,
                 offered_services=ambiguous,
+            )
+
+        if action_result.command_type == ActionEnum.VALIDATE_SERVICE:
+            result = action_result.result_summary or {}
+            service_name = str(result.get("service") or "").strip()
+            booking = context.state.booking.model_copy(
+                update={
+                    "service": service_name or context.state.booking.service,
+                    "confirmed_service_name": service_name
+                    or context.state.booking.service,
+                },
+            )
+            if not has_date(booking):
+                return DecisionSummary(
+                    decision_type=DecisionType.ASK_MORE_INFO,
+                    reason="Service validated; date missing",
+                    had_action=True,
+                    action_command=action_command,
+                    response_prompt=messages.ask_prompt(ActionEnum.ASK_DATE),
+                    next_stage=StageEnum.COLLECTING_DATE,
+                    set_booking_service=service_name or None,
+                    clear_offered_services=True,
+                )
+            if not has_time(booking):
+                return DecisionSummary(
+                    decision_type=DecisionType.ASK_MORE_INFO,
+                    reason="Service validated; time missing",
+                    had_action=True,
+                    action_command=action_command,
+                    response_prompt=messages.ask_prompt(ActionEnum.ASK_TIME),
+                    next_stage=StageEnum.COLLECTING_TIME,
+                    set_booking_service=service_name or None,
+                    clear_offered_services=True,
+                )
+            return DecisionSummary(
+                decision_type=DecisionType.EXECUTE_ACTION,
+                reason="Service validated; searching slots",
+                had_action=True,
+                action_command=ActionCommand(command_type=ActionEnum.SEARCH_SLOTS),
+                set_booking_service=service_name or None,
+                clear_offered_services=True,
             )
 
         if action_result.command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
@@ -291,17 +338,60 @@ class DecisionPolicy:
 
         state = context.state.model_copy(deep=True)
         offered_slots: list[str] | None = None
-        if action_result.command_type == ActionEnum.SEARCH_SLOTS:
+        if action_result.command_type in (
+            ActionEnum.SEARCH_SLOTS,
+            ActionEnum.RECOMMEND_SLOTS,
+        ):
             offered_slots = offered_slots_from_action_result(action_result.result_summary)
             if offered_slots is not None:
                 state = state.model_copy(update={"offered_slots": offered_slots})
 
-        text = messages.message_for_action(
-            action_command.command_type,
-            success=True,
-        )
-        if text is None:
-            text = messages.fallback_prompt()
+        if (
+            action_result.command_type == ActionEnum.RECOMMEND_SLOTS
+            and offered_slots
+        ):
+            text = messages.recommend_slots_prompt(offered_slots)
+        elif (
+            action_result.command_type == ActionEnum.SEARCH_SLOTS
+            and offered_slots
+        ):
+            matched_slot_id = self._matching_offered_slot(
+                offered_slots,
+                context.state.booking.time,
+            )
+            if matched_slot_id is not None:
+                selected_state = state.model_copy(
+                    update={
+                        "selected_slot_id": matched_slot_id,
+                        "booking": booking_from_offered_slot_id(
+                            matched_slot_id,
+                            state.booking,
+                        ),
+                        "offered_slots": [],
+                    },
+                )
+                decision = self._booking_flow.decide_after_slot_ready(
+                    context.model_copy(update={"state": selected_state}),
+                    NluResult(intent=IntentEnum.BOOK_APPOINTMENT, confidence=1.0, entities={}),
+                    selected_state,
+                    selected_slot_id=matched_slot_id,
+                    had_action=True,
+                    action_command=action_command,
+                )
+                return decision.model_copy(
+                    update={
+                        "offered_slots": [],
+                        "clear_offered_services": True,
+                    },
+                )
+            text = messages.offer_slots_prompt(offered_slots)
+        else:
+            text = messages.message_for_action(
+                action_command.command_type,
+                success=True,
+            )
+            if text is None:
+                text = messages.fallback_prompt()
 
         decision = DecisionSummary(
             decision_type=DecisionType.EXECUTE_ACTION,
@@ -319,6 +409,25 @@ class DecisionPolicy:
         if action_result.command_type == ActionEnum.CANCEL_BOOKING:
             return self._shared.finalize_with_reset(decision, state)
         return decision
+
+    @staticmethod
+    def _matching_offered_slot(
+        offered_slots: list[str],
+        requested_time: str | None,
+    ) -> str | None:
+        if not requested_time or not requested_time.strip():
+            return None
+        requested = requested_time.strip()
+        if len(requested) >= 5 and requested[2] == ":":
+            requested = requested[:5]
+        for slot_id in offered_slots:
+            _, time, _ = parse_offered_slot_id(slot_id)
+            slot_time = time.strip()
+            if len(slot_time) >= 5 and slot_time[2] == ":":
+                slot_time = slot_time[:5]
+            if slot_time == requested:
+                return slot_id
+        return None
 
     def _resolve_failure(
         self,
@@ -364,9 +473,15 @@ class DecisionPolicy:
                         next_stage = StageEnum.COLLECTING_TIME
                 case ActionErrorCode.SYSTEM_ERROR:
                     next_stage = StageEnum.TRANSFERRED
-        elif action_command.command_type == ActionEnum.SEARCH_SLOTS:
-            next_stage = StageEnum.COLLECTING_TIME
-            clear_booking_field = "time"
+        elif action_command.command_type in (
+            ActionEnum.SEARCH_SLOTS,
+            ActionEnum.RECOMMEND_SLOTS,
+        ):
+            # Date (or remaining times that day) did not work — keep service,
+            # re-ask date, and drop time so we do not reuse a stale slot time.
+            next_stage = StageEnum.COLLECTING_DATE
+            clear_booking_field = "date"
+            clear_offered_slots = True
         elif action_command.command_type == ActionEnum.FIND_CANCELABLE_BOOKING:
             match error_code:
                 case ActionErrorCode.VALIDATION_FAILED:
@@ -383,6 +498,13 @@ class DecisionPolicy:
                     next_stage = StageEnum.TRANSFERRED
         elif action_command.command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
             match error_code:
+                case ActionErrorCode.SYSTEM_ERROR:
+                    next_stage = StageEnum.TRANSFERRED
+        elif action_command.command_type == ActionEnum.VALIDATE_SERVICE:
+            match error_code:
+                case ActionErrorCode.VALIDATION_FAILED:
+                    next_stage = StageEnum.COLLECTING_SERVICE
+                    clear_booking_field = "service"
                 case ActionErrorCode.SYSTEM_ERROR:
                     next_stage = StageEnum.TRANSFERRED
 

@@ -96,6 +96,23 @@ _EXPLICIT_CANCEL_KEYWORDS: tuple[str, ...] = (
     "canceled",
 )
 
+_DATE_RECOMMENDATION_KEYWORDS: tuple[str, ...] = (
+    "recommend",
+    "recommendation",
+    "suggest",
+    "suggestion",
+    "first available",
+    "earliest",
+    "anytime",
+    "any time",
+    "whenever",
+    "soonest",
+    "next available",
+    "what do you have",
+    "what's available",
+    "whats available",
+)
+
 
 def has_explicit_human_request(user_text: str) -> bool:
     """True when raw user text explicitly asks for a human (not NLU intent)."""
@@ -111,6 +128,36 @@ def has_explicit_cancel_request(user_text: str) -> bool:
     if not text:
         return False
     return any(keyword in text for keyword in _EXPLICIT_CANCEL_KEYWORDS)
+
+
+def has_date_recommendation_request(
+    user_text: str,
+    *,
+    conversation_history: list[dict[str, str]] | None = None,
+    nlu_result: NluResult | None = None,
+) -> bool:
+    """True when the user asks us to pick/recommend an available date."""
+    if nlu_result is not None and "date" in nlu_result.entities:
+        value = _entity_value(nlu_result.entities["date"])
+        if value is not None:
+            return False
+
+    text = user_text.strip().lower()
+    if text and any(keyword in text for keyword in _DATE_RECOMMENDATION_KEYWORDS):
+        return True
+
+    if conversation_history and confirmation_yes_text(text):
+        for entry in reversed(conversation_history):
+            if entry.get("role") != "assistant":
+                continue
+            assistant = (entry.get("text") or "").lower()
+            return "recommend" in assistant
+    return False
+
+
+def confirmation_yes_text(text: str) -> bool:
+    normalized = text.strip().lower()
+    return normalized in {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "please"}
 
 
 def is_awaiting_slot_selection(merged_state: StateSnapshot) -> bool:
@@ -381,7 +428,7 @@ def _ordinal_index(utterance: str) -> int | None:
     for pattern, index in patterns:
         if pattern.search(text):
             return index
-    digit = re.search(r"(?:^|\s)(\d{1,2})(?:st|nd|rd|th)?(?:\s|$)", text, re.I)
+    digit = re.search(r"(?:^|\s)(\d{1,2})(?:st|nd|rd|th)?\b", text, re.I)
     if digit:
         return int(digit.group(1)) - 1
     return None
@@ -591,4 +638,19 @@ def clear_booking_field_on_state(
 ) -> StateSnapshot:
     booking = state.booking.model_copy(deep=True)
     setattr(booking, field, None)
-    return state.model_copy(update={"booking": booking})
+    if field == "service":
+        booking.confirmed_service_name = None
+    if field == "date":
+        # Time is only meaningful for a specific date.
+        booking.time = None
+    updates: dict = {"booking": booking}
+    if field in ("date", "time", "service"):
+        updates["selected_slot_id"] = None
+    return state.model_copy(update=updates)
+
+
+def needs_service_validation(booking: BookingState) -> bool:
+    """True when a service is set but not yet catalog-confirmed (or changed)."""
+    if not has_service(booking):
+        return False
+    return booking.service != booking.confirmed_service_name

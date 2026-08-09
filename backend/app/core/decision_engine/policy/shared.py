@@ -97,6 +97,8 @@ class PolicyShared:
         }
         execute_rules = {
             ConversationRule.SEARCH_SLOTS: ActionEnum.SEARCH_SLOTS,
+            ConversationRule.RECOMMEND_SLOTS: ActionEnum.RECOMMEND_SLOTS,
+            ConversationRule.VALIDATE_SERVICE: ActionEnum.VALIDATE_SERVICE,
             ConversationRule.CONFIRM_BOOKING: ActionEnum.CONFIRM_BOOKING,
             ConversationRule.CREATE_BOOKING: ActionEnum.CREATE_BOOKING,
             ConversationRule.FIND_CANCELABLE_BOOKING: ActionEnum.FIND_CANCELABLE_BOOKING,
@@ -198,10 +200,26 @@ class PolicyShared:
         *,
         keep_customer_info: bool = True,
     ) -> DecisionSummary:
+        """Clear flow-specific state while preserving terminal stages.
+
+        Terminal stages (COMPLETED / CANCELLED / TRANSFERRED) must stay on the
+        decision so voice can hang up or dial. Booking fields are still wiped
+        and conversation history is kept via ``reset_for_new_task``.
+        """
         reset = reset_for_new_task(state, keep_customer_info=keep_customer_info)
+        terminal_stages = {
+            StageEnum.COMPLETED,
+            StageEnum.CANCELLED,
+            StageEnum.TRANSFERRED,
+        }
+        stage = decision.next_stage
+        if stage in terminal_stages:
+            reset = reset.model_copy(update={"stage": stage})
+        else:
+            stage = reset.stage
         return decision.model_copy(
             update={
-                "next_stage": reset.stage,
+                "next_stage": stage,
                 "next_state": reset,
             },
         )
@@ -237,7 +255,8 @@ class PolicyShared:
             return StageEnum.OFFERING_SLOTS
         if (
             action_result is not None
-            and action_result.command_type == ActionEnum.SEARCH_SLOTS
+            and action_result.command_type
+            in (ActionEnum.SEARCH_SLOTS, ActionEnum.RECOMMEND_SLOTS)
         ):
             return StageEnum.SEARCHING_SLOT
         return StageEnum.CONFIRMING

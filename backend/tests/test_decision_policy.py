@@ -44,6 +44,7 @@ def test_decide_ask_date_when_service_present():
     policy = DecisionPolicy()
     context = _empty_context()
     context.state.booking.service = "Haircut"
+    context.state.booking.confirmed_service_name = "Haircut"
     decision = policy.decide(context, _book_intent_nlu())
 
     assert decision.decision_type == DecisionType.ASK_MORE_INFO
@@ -52,10 +53,22 @@ def test_decide_ask_date_when_service_present():
     assert decision.next_stage == StageEnum.COLLECTING_DATE
 
 
+def test_decide_validate_service_when_service_unconfirmed():
+    policy = DecisionPolicy()
+    context = _empty_context()
+    context.state.booking.service = "Haircut"
+    decision = policy.decide(context, _book_intent_nlu())
+
+    assert decision.decision_type == DecisionType.EXECUTE_ACTION
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.VALIDATE_SERVICE
+
+
 def test_decide_ask_time_when_service_and_date_present():
     policy = DecisionPolicy()
     context = _empty_context()
     context.state.booking.service = "Haircut"
+    context.state.booking.confirmed_service_name = "Haircut"
     context.state.booking.date = "2026-08-15"
     decision = policy.decide(context, _book_intent_nlu())
 
@@ -74,6 +87,7 @@ def _slot_ready_context(
     context = _empty_context()
     context.state.booking = BookingState(
         service="Haircut",
+        confirmed_service_name="Haircut",
         date="2026-08-15",
         time="15:00",
     )
@@ -89,6 +103,7 @@ def test_decide_search_slots_when_time_collected_no_slot_selected():
     context = _empty_context()
     context.state.booking = BookingState(
         service="Haircut",
+        confirmed_service_name="Haircut",
         date="2026-08-15",
         time="15:00",
     )
@@ -105,7 +120,7 @@ def test_decide_ask_name_when_slot_selected_and_name_missing():
 
     assert decision.decision_type == DecisionType.ASK_MORE_INFO
     assert decision.action_command is None
-    assert decision.response_prompt == "May I have your name for the booking?"
+    assert decision.response_prompt == "And could I get your name for the booking?"
 
 
 def test_decide_ask_phone_when_name_present_and_phone_missing():
@@ -245,7 +260,7 @@ def test_resolve_create_booking_system_error():
     decision = policy.resolve(_confirming_context(), command, result)
 
     assert decision.action_command is None
-    assert decision.next_stage == StageEnum.START
+    assert decision.next_stage == StageEnum.TRANSFERRED
     assert decision.next_state is not None
     assert "connect" in (decision.response_prompt or "").lower()
 

@@ -3,7 +3,7 @@
 from app.core.decision_engine import messages
 from app.core.decision_engine.policy import DecisionPolicy
 from app.core.session_manager.context import SessionContext
-from app.schemas.action import ActionCommand, ActionSummary
+from app.schemas.action import ActionCommand, ActionErrorCode, ActionSummary
 from app.schemas.decision import DecisionType
 from app.schemas.enums.action import ActionEnum
 from app.schemas.enums.intent import IntentEnum
@@ -21,6 +21,7 @@ def _offering_context() -> SessionContext:
             stage=StageEnum.OFFERING_SLOTS,
             booking=BookingState(
                 service="Haircut",
+                confirmed_service_name="Haircut",
                 date="2026-08-05",
                 time="14:00",
             ),
@@ -271,6 +272,7 @@ def test_slot_selection_by_ordinal_then_create_booking_next_turn():
     context.state.selected_slot_id = select_decision.selected_slot_id
     context.state.booking = BookingState(
         service="Haircut",
+        confirmed_service_name="Haircut",
         date="2026-08-05",
         time="14:00",
         staff="Jane",
@@ -294,6 +296,7 @@ def _confirming_phone_context() -> SessionContext:
             stage=StageEnum.CONFIRMING,
             booking=BookingState(
                 service="Haircut",
+                confirmed_service_name="Haircut",
                 date="2026-08-05",
                 time="14:00",
                 staff="Jane",
@@ -345,7 +348,7 @@ def test_confirming_honors_explicit_human_request_despite_nlu():
     )
 
     assert decision.decision_type == DecisionType.END
-    assert decision.next_stage == StageEnum.START
+    assert decision.next_stage == StageEnum.COMPLETED
     assert decision.next_state is not None
 
 
@@ -381,7 +384,7 @@ def test_offering_slots_honors_explicit_human_request_despite_nlu():
     )
 
     assert decision.decision_type == DecisionType.END
-    assert decision.next_stage == StageEnum.START
+    assert decision.next_stage == StageEnum.COMPLETED
     assert decision.next_state is not None
 
 
@@ -394,6 +397,7 @@ def _slot_ready_with_selection() -> SessionContext:
             stage=StageEnum.CONFIRMING,
             booking=BookingState(
                 service="Haircut",
+                confirmed_service_name="Haircut",
                 date="2026-08-05",
                 time="14:00",
                 staff="Jane",
@@ -830,7 +834,7 @@ def test_confirm_cancel_name_mismatch_retries_then_transfers():
     assert transfer_decision.decision_type == DecisionType.EXECUTE_ACTION
     assert transfer_decision.action_command is not None
     assert transfer_decision.action_command.command_type == ActionEnum.TRANSFER_AGENT
-    assert transfer_decision.next_stage == StageEnum.START
+    assert transfer_decision.next_stage == StageEnum.TRANSFERRED
     assert transfer_decision.next_state is not None
     prompt = transfer_decision.response_prompt or ""
     assert "alice" not in prompt.lower()
@@ -964,10 +968,11 @@ def test_cancel_flow_entry_clears_stale_slot_selection():
 def _assert_reset_for_new_task_state(
     reset_state: StateSnapshot,
     *,
+    expected_stage: StageEnum = StageEnum.COMPLETED,
     expected_name: str | None = None,
     expected_phone: str | None = None,
 ) -> None:
-    assert reset_state.stage == StageEnum.START
+    assert reset_state.stage == expected_stage
     assert reset_state.booking.service is None
     assert reset_state.booking.date is None
     assert reset_state.booking.time is None
@@ -1003,6 +1008,7 @@ def test_resolve_create_booking_resets_state_for_next_task():
     decision = policy.resolve(context, command, result)
 
     assert decision.next_state is not None
+    assert decision.next_stage == StageEnum.COMPLETED
     assert decision.response_prompt == messages.booking_created_prompt(
         "Haircut",
         "$30",
@@ -1011,6 +1017,7 @@ def test_resolve_create_booking_resets_state_for_next_task():
     )
     _assert_reset_for_new_task_state(
         decision.next_state,
+        expected_stage=StageEnum.COMPLETED,
         expected_name="Alex",
         expected_phone="555-0100",
     )
@@ -1040,6 +1047,231 @@ def _offering_services_context(
             ],
         ),
     )
+
+
+def test_resolve_search_slots_unavailable_returns_to_collecting_date():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="Haircut",
+        confirmed_service_name="Haircut",
+        date="2026-08-10",
+        time="10:00",
+    )
+    decision = policy.resolve(
+        context,
+        ActionCommand(command_type=ActionEnum.SEARCH_SLOTS),
+        ActionSummary(
+            command_type=ActionEnum.SEARCH_SLOTS,
+            input={},
+            success=False,
+            result_summary=None,
+            duration_ms=1,
+            error="closed",
+            error_code=ActionErrorCode.UNAVAILABLE,
+        ),
+    )
+
+    assert decision.next_stage == StageEnum.COLLECTING_DATE
+    assert decision.clear_booking_field == "date"
+    assert decision.clear_offered_slots is True
+    assert "closed" in (decision.response_prompt or "").lower()
+    assert "recommend" in (decision.response_prompt or "").lower()
+
+
+def test_resolve_search_slots_unavailable_time_offers_nearby_prompt():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="Haircut",
+        confirmed_service_name="Haircut",
+        date="2026-08-05",
+        time="14:00",
+    )
+    slots = [
+        {"date": "2026-08-05", "time": "12:00", "staff": "Alex"},
+        {"date": "2026-08-05", "time": "13:00", "staff": "Alex"},
+        {"date": "2026-08-05", "time": "15:00", "staff": "Alex"},
+    ]
+    decision = policy.resolve(
+        context,
+        ActionCommand(command_type=ActionEnum.SEARCH_SLOTS),
+        ActionSummary(
+            command_type=ActionEnum.SEARCH_SLOTS,
+            input={},
+            success=True,
+            result_summary=slots,
+            duration_ms=1,
+        ),
+    )
+
+    expected_offered = [
+        "2026-08-05_12:00_Alex",
+        "2026-08-05_13:00_Alex",
+        "2026-08-05_15:00_Alex",
+    ]
+    assert decision.offered_slots == expected_offered
+    assert decision.selected_slot_id is None
+    assert decision.response_prompt == messages.offer_slots_prompt(expected_offered)
+    assert "That time isn't available" in (decision.response_prompt or "")
+    assert "next openings" not in (decision.response_prompt or "")
+    spoken_count = (decision.response_prompt or "").count(") 2026-08-05 at ")
+    assert spoken_count == len(expected_offered)
+
+
+def test_resolve_search_slots_exact_match_asks_for_name():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="Haircut",
+        confirmed_service_name="Haircut",
+        date="2026-08-05",
+        time="14:00",
+    )
+    context.state.customer.phone = "+15551234567"
+    decision = policy.resolve(
+        context,
+        ActionCommand(command_type=ActionEnum.SEARCH_SLOTS),
+        ActionSummary(
+            command_type=ActionEnum.SEARCH_SLOTS,
+            input={},
+            success=True,
+            result_summary=[
+                {"date": "2026-08-05", "time": "14:00", "staff": "Alex"},
+            ],
+            duration_ms=1,
+        ),
+    )
+
+    assert decision.selected_slot_id == "2026-08-05_14:00_Alex"
+    assert decision.offered_slots == []
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.response_prompt == messages.ask_prompt(ActionEnum.ASK_NAME)
+
+
+def test_resolve_search_slots_exact_match_queues_confirm_booking():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="Haircut",
+        confirmed_service_name="Haircut",
+        date="2026-08-05",
+        time="14:00",
+    )
+    context.state.customer.name = "Pat"
+    context.state.customer.phone = "+15551234567"
+    context.state.customer.phone_confirmed = True
+    decision = policy.resolve(
+        context,
+        ActionCommand(command_type=ActionEnum.SEARCH_SLOTS),
+        ActionSummary(
+            command_type=ActionEnum.SEARCH_SLOTS,
+            input={},
+            success=True,
+            result_summary=[
+                {"date": "2026-08-05", "time": "14:00", "staff": "Alex"},
+            ],
+            duration_ms=1,
+        ),
+    )
+
+    assert decision.selected_slot_id == "2026-08-05_14:00_Alex"
+    assert decision.offered_slots == []
+    assert decision.decision_type == DecisionType.EXECUTE_ACTION
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.CONFIRM_BOOKING
+
+
+def test_resolve_search_slots_exact_match_confirms_caller_phone():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="Haircut",
+        confirmed_service_name="Haircut",
+        date="2026-08-05",
+        time="14:00",
+    )
+    context.state.customer.name = "Pat"
+    context.state.customer.phone = "+15551234567"
+    context.state.customer.phone_confirmed = False
+    decision = policy.resolve(
+        context,
+        ActionCommand(command_type=ActionEnum.SEARCH_SLOTS),
+        ActionSummary(
+            command_type=ActionEnum.SEARCH_SLOTS,
+            input={},
+            success=True,
+            result_summary=[
+                {"date": "2026-08-05", "time": "14:00", "staff": "Alex"},
+            ],
+            duration_ms=1,
+        ),
+    )
+
+    assert decision.selected_slot_id == "2026-08-05_14:00_Alex"
+    assert decision.offered_slots == []
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.response_prompt == messages.confirm_phone_prompt("+15551234567")
+
+
+def test_resolve_recommend_slots_success_still_uses_recommend_prompt():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="Haircut",
+        confirmed_service_name="Haircut",
+    )
+    slots = [
+        {"date": "2026-08-05", "time": "10:00", "staff": "Alex"},
+        {"date": "2026-08-05", "time": "11:00", "staff": "Alex"},
+    ]
+    decision = policy.resolve(
+        context,
+        ActionCommand(command_type=ActionEnum.RECOMMEND_SLOTS),
+        ActionSummary(
+            command_type=ActionEnum.RECOMMEND_SLOTS,
+            input={},
+            success=True,
+            result_summary=slots,
+            duration_ms=1,
+        ),
+    )
+
+    expected_offered = [
+        "2026-08-05_10:00_Alex",
+        "2026-08-05_11:00_Alex",
+    ]
+    assert decision.offered_slots == expected_offered
+    assert decision.response_prompt == messages.recommend_slots_prompt(expected_offered)
+    assert "Here are the next openings I found:" in (decision.response_prompt or "")
+    assert "That time isn't available" not in (decision.response_prompt or "")
+
+
+def test_recommend_request_triggers_recommend_slots_action():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="Haircut",
+        confirmed_service_name="Haircut",
+    )
+    context.state.conversation_history = [
+        {
+            "role": "assistant",
+            "text": (
+                "Looks like we're closed that day — would you like to try "
+                "a different date, or should I recommend one?"
+            ),
+        }
+    ]
+    decision = policy.decide(
+        context,
+        _book_nlu(),
+        user_text="yes, recommend one",
+    )
+
+    assert decision.decision_type == DecisionType.EXECUTE_ACTION
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.RECOMMEND_SLOTS
 
 
 def test_resolve_search_slots_ambiguous_services_offers_selection():
@@ -1120,7 +1352,7 @@ def test_service_selection_reselect_when_no_match():
     assert "didn't catch" in (decision.response_prompt or "").lower()
 
 
-def test_service_selection_without_datetime_looks_up_price():
+def test_service_selection_without_datetime_asks_date():
     policy = DecisionPolicy()
     decision = policy.decide(
         _offering_services_context(date=None, time=None),
@@ -1129,8 +1361,10 @@ def test_service_selection_without_datetime_looks_up_price():
     )
 
     assert decision.set_booking_service == "Women's Haircut"
-    assert decision.action_command is not None
-    assert decision.action_command.command_type == ActionEnum.LOOKUP_SERVICE_PRICE
+    assert decision.action_command is None
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.next_stage == StageEnum.COLLECTING_DATE
+    assert "date" in (decision.response_prompt or "").lower()
 
 
 def test_resolve_lookup_price_ambiguous_services_offers_selection():
@@ -1155,7 +1389,144 @@ def test_resolve_lookup_price_ambiguous_services_offers_selection():
 
     assert decision.next_stage == StageEnum.OFFERING_SERVICES
     assert decision.offered_services is not None
-    assert "Which one?" in (decision.response_prompt or "")
+    assert "Just say the number or the name" in (decision.response_prompt or "")
+    assert "1)" in (decision.response_prompt or "")
+    assert "2)" in (decision.response_prompt or "")
+
+
+def test_resolve_validate_service_unique_asks_date():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(service="Men's Haircut")
+    command = ActionCommand(command_type=ActionEnum.VALIDATE_SERVICE)
+    result = ActionSummary(
+        command_type=ActionEnum.VALIDATE_SERVICE,
+        input={},
+        success=True,
+        result_summary={"service": "Men's Haircut"},
+        duration_ms=1,
+    )
+
+    decision = policy.resolve(context, command, result)
+
+    assert decision.set_booking_service == "Men's Haircut"
+    assert decision.decision_type == DecisionType.ASK_MORE_INFO
+    assert decision.next_stage == StageEnum.COLLECTING_DATE
+    assert "date" in (decision.response_prompt or "").lower()
+
+
+def test_resolve_validate_service_ambiguous_offers_selection():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(service="haircut")
+    command = ActionCommand(command_type=ActionEnum.VALIDATE_SERVICE)
+    result = ActionSummary(
+        command_type=ActionEnum.VALIDATE_SERVICE,
+        input={},
+        success=True,
+        result_summary={
+            "ambiguous_services": [
+                {"id": "1", "name": "Men's Haircut", "price_text": "$30"},
+                {"id": "2", "name": "Women's Haircut", "price_text": "$60"},
+            ]
+        },
+        duration_ms=1,
+    )
+
+    decision = policy.resolve(context, command, result)
+
+    assert decision.next_stage == StageEnum.OFFERING_SERVICES
+    assert decision.offered_services is not None
+    assert len(decision.offered_services) == 2
+    assert "1)" in (decision.response_prompt or "")
+
+
+def test_resolve_validate_service_with_datetime_queues_search_slots():
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    context.state.booking = BookingState(
+        service="haircut",
+        date="2026-08-05",
+        time="14:00",
+    )
+    command = ActionCommand(command_type=ActionEnum.VALIDATE_SERVICE)
+    result = ActionSummary(
+        command_type=ActionEnum.VALIDATE_SERVICE,
+        input={},
+        success=True,
+        result_summary={"service": "Men's Haircut"},
+        duration_ms=1,
+    )
+
+    decision = policy.resolve(context, command, result)
+
+    assert decision.set_booking_service == "Men's Haircut"
+    assert decision.decision_type == DecisionType.EXECUTE_ACTION
+    assert decision.action_command is not None
+    assert decision.action_command.command_type == ActionEnum.SEARCH_SLOTS
+
+
+def test_booking_flow_validate_then_offer_then_select_asks_date():
+    """Ambiguous service is resolved before date/time questions."""
+    policy = DecisionPolicy()
+    context = _fresh_context()
+    decide = policy.decide(
+        context,
+        _book_nlu(
+            service=EntityValue(
+                raw_text="haircut",
+                resolved="haircut",
+                confidence=1.0,
+            ),
+        ),
+    )
+    assert decide.action_command is not None
+    assert decide.action_command.command_type == ActionEnum.VALIDATE_SERVICE
+
+    offered = [
+        {"id": "1", "name": "Men's Haircut", "price_text": "$30"},
+        {"id": "2", "name": "Women's Haircut", "price_text": "$60"},
+    ]
+    after_validate = policy.resolve(
+        context.model_copy(
+            update={
+                "state": context.state.model_copy(
+                    update={"booking": BookingState(service="haircut")},
+                ),
+            },
+        ),
+        ActionCommand(command_type=ActionEnum.VALIDATE_SERVICE),
+        ActionSummary(
+            command_type=ActionEnum.VALIDATE_SERVICE,
+            input={},
+            success=True,
+            result_summary={"ambiguous_services": offered},
+            duration_ms=1,
+        ),
+    )
+    assert after_validate.next_stage == StageEnum.OFFERING_SERVICES
+    assert "1)" in (after_validate.response_prompt or "")
+
+    selecting = SessionContext(
+        session_id="test-session",
+        tenant_id=None,
+        turn_index=2,
+        state=StateSnapshot(
+            stage=StageEnum.OFFERING_SERVICES,
+            booking=BookingState(service="haircut"),
+            customer=CustomerState(),
+            offered_slots=[],
+            offered_services=offered,
+        ),
+    )
+    after_select = policy.decide(
+        selecting,
+        _book_nlu(),
+        user_text="the first one",
+    )
+    assert after_select.set_booking_service == "Men's Haircut"
+    assert after_select.action_command is None
+    assert after_select.next_stage == StageEnum.COLLECTING_DATE
 
 
 def test_resolve_cancel_booking_resets_state_for_next_task():
@@ -1183,9 +1554,11 @@ def test_resolve_cancel_booking_resets_state_for_next_task():
     decision = policy.resolve(context, command, result)
 
     assert decision.next_state is not None
+    assert decision.next_stage == StageEnum.CANCELLED
     assert decision.response_prompt is not None
     _assert_reset_for_new_task_state(
         decision.next_state,
+        expected_stage=StageEnum.CANCELLED,
         expected_name="John Smith",
         expected_phone="555-0100",
     )
@@ -1208,10 +1581,12 @@ def test_end_conversation_resets_state_for_next_task():
     )
 
     assert decision.decision_type == DecisionType.END
+    assert decision.next_stage == StageEnum.COMPLETED
     assert decision.next_state is not None
     assert decision.response_prompt == messages.end_prompt()
     _assert_reset_for_new_task_state(
         decision.next_state,
+        expected_stage=StageEnum.COMPLETED,
         expected_name="Alex",
         expected_phone="555-0100",
     )
@@ -1381,4 +1756,4 @@ def test_confirm_booking_honors_explicit_human_request():
     )
 
     assert decision.decision_type == DecisionType.END
-    assert decision.next_stage == StageEnum.START
+    assert decision.next_stage == StageEnum.COMPLETED

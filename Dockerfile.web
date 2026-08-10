@@ -13,6 +13,8 @@ COPY frontend ./frontend
 
 # Railway injects service variables into the build env.
 # NEXT_PUBLIC_* must be present at build time (inlined into the client bundle).
+# `npm run build` runs `prebuild` → syncs ../shared/types into frontend/shared/types
+# so Next's TypeScript checker can resolve `@shared/*` inside the app tree.
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build --prefix frontend
 

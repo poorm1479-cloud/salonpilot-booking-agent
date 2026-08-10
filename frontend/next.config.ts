@@ -1,15 +1,11 @@
 import type { NextConfig } from "next";
 import path from "node:path";
 
-const repoRoot = path.resolve(__dirname, "..");
-const sharedTypesDir = path.resolve(repoRoot, "shared/types");
+// Copied from ../shared/types by `npm run sync:shared` (prebuild/predev).
+const sharedTypesDir = path.resolve(__dirname, "shared/types");
 
 const nextConfig: NextConfig = {
-  // shared/ sits outside the Next app directory (repoRoot/shared).
-  // Turbopack refuses to resolve files outside turbopack.root by default —
-  // see next/dist/docs/.../turbopack.md "Root directory".
   turbopack: {
-    root: repoRoot,
     resolveAlias: {
       "@shared": sharedTypesDir,
     },

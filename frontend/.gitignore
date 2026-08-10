@@ -34,6 +34,9 @@ yarn-error.log*
 .env*
 !.env.example
 
+# Vendored from ../shared/types via `npm run sync:shared`
+/shared/
+
 # vercel
 .vercel
 

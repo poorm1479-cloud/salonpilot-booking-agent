@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "sync:shared": "node ./scripts/sync-shared.mjs",
+    "predev": "npm run sync:shared",
+    "prebuild": "npm run sync:shared",
+    "pretypecheck": "npm run sync:shared",
     "dev": "next dev",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",

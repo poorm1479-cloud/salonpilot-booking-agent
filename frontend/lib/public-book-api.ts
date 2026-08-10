@@ -1,4 +1,6 @@
-const API_BASE = "http://127.0.0.1:8000";
+import { getApiBaseUrl } from "./api-base";
+
+const API_BASE = getApiBaseUrl();
 
 export type PublicService = {
   id: string;

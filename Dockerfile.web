@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1
+
+FROM node:20-bookworm-slim AS deps
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN npm ci --prefix frontend
+
+FROM node:20-bookworm-slim AS builder
+WORKDIR /app
+COPY --from=deps /app/frontend/node_modules ./frontend/node_modules
+COPY shared ./shared
+COPY frontend ./frontend
+
+# Railway injects service variables into the build env.
+# NEXT_PUBLIC_* must be present at build time (inlined into the client bundle).
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build --prefix frontend
+
+FROM node:20-bookworm-slim AS runner
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1
+
+COPY --from=builder /app/frontend ./frontend
+COPY --from=builder /app/shared ./shared
+
+WORKDIR /app/frontend
+EXPOSE 3000
+CMD ["sh", "-c", "npm run start -- --port ${PORT:-3000}"]

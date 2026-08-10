@@ -9,6 +9,7 @@ import type {
   ServiceCreate,
   UpdateBusinessHoursResponse,
 } from "@shared/services";
+import { getApiBaseUrl } from "./api-base";
 
 export type {
   EnrichProgressEvent,
@@ -27,7 +28,7 @@ export type {
   ServiceCreate,
 } from "@shared/services";
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = getApiBaseUrl();
 
 export type CreateTenantResponse = {
   tenant_id: string;
@@ -114,7 +115,7 @@ export async function searchPlaces(
       throw err;
     }
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
   if (!response.ok) {
@@ -185,7 +186,7 @@ export async function enrichOnboardingStream(
       throw err;
     }
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -243,7 +244,7 @@ export async function resolveTimezoneFromZip(
     response = await fetch(`${API_BASE}/tenants/resolve-timezone?${params}`);
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
   if (!response.ok) {
@@ -259,7 +260,7 @@ export async function fetchIanaTimezones(): Promise<string[]> {
     response = await fetch(`${API_BASE}/tenants/iana-timezones`);
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
   if (!response.ok) {
@@ -310,7 +311,7 @@ export async function createTenant(
     });
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -348,7 +349,7 @@ export async function getTenant(
     });
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -376,7 +377,7 @@ export async function retryPhoneProvisioning(
     );
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -404,7 +405,7 @@ export async function updateBusinessHours(
     });
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -433,7 +434,7 @@ export async function bulkReplaceServices(
     });
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -457,7 +458,7 @@ export async function getTenantBookLink(
     });
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -485,7 +486,7 @@ export async function updateTenantPublicSlug(
     });
   } catch {
     throw new SignupApiError(
-      "Network error: could not reach the backend at http://127.0.0.1:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 

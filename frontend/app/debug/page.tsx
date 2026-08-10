@@ -26,7 +26,7 @@ export default function DebugPage() {
   const supabase = getSupabase();
 
   const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(() => !supabase);
 
   const [tenantId, setTenantId] = useState<string | null>(() =>
     getStoredTenantId(),
@@ -39,6 +39,13 @@ export default function DebugPage() {
   );
 
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionTenantId, setSessionTenantId] = useState(tenantId);
+  if (tenantId !== sessionTenantId) {
+    setSessionTenantId(tenantId);
+    if (!tenantId) {
+      setSessionId(null);
+    }
+  }
   const [inputText, setInputText] = useState("");
   const [latestTurn, setLatestTurn] = useState<TurnResult | null>(null);
   const [conversationHistory, setConversationHistory] = useState<
@@ -53,7 +60,6 @@ export default function DebugPage() {
 
   useEffect(() => {
     if (!supabase) {
-      setAuthReady(true);
       return;
     }
     void supabase.auth.getSession().then(({ data }) => {
@@ -70,7 +76,7 @@ export default function DebugPage() {
     return () => {
       sub.subscription.unsubscribe();
     };
-  }, []);
+  }, [supabase]);
 
   const bootstrapSession = useCallback(
     async (activeTenantId: string, token: string) => {
@@ -97,18 +103,17 @@ export default function DebugPage() {
 
   useEffect(() => {
     if (!tenantId || !accessToken) {
-      if (!tenantId) {
-        setSessionId(null);
-      }
       return;
     }
+    const activeTenantId = tenantId;
+    const token = accessToken;
     let cancelled = false;
 
     async function run() {
       setIsBootstrapping(true);
       setErrorMessage(null);
       try {
-        const created = await createSession(tenantId, accessToken);
+        const created = await createSession(activeTenantId, token);
         if (!cancelled) {
           setSessionId(created.session_id);
         }
@@ -140,7 +145,7 @@ export default function DebugPage() {
     event.preventDefault();
     const trimmed = tenantInput.trim();
     if (!trimmed) {
-      setErrorMessage("Enter a tenant_id (UUID from /signup or Supabase).");
+      setErrorMessage("Enter a tenant_id (UUID from /signup-console or Supabase).");
       return;
     }
     setErrorMessage(null);
@@ -254,13 +259,13 @@ export default function DebugPage() {
         </header>
         <div className="px-4 py-6">
           <p className="text-sm text-neutral-700 dark:text-neutral-300">
-            Please sign in on the /signup page to use the debug console.
+            Please sign in on the /auth/login page to use the debug console.
           </p>
           <Link
             className="mt-4 inline-block rounded border border-neutral-500 bg-neutral-800 px-4 py-2 text-sm font-medium text-white"
-            href="/signup"
+            href="/auth/login"
           >
-            Go to signup
+            Go to sign in
           </Link>
         </div>
       </div>

@@ -1,15 +1,18 @@
 import logging
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 from zoneinfo import ZoneInfo
 
-from app.core.business_hours import CLOSE_HOUR, OPEN_HOUR
+from app.core.business_hours import CLOSE_HOUR, OPEN_HOUR, resolve_day_hours
 from app.core.session_manager.context import SessionContext
+from app.services.service_price_formatting import format_service_price
 from app.db.booking_repository import (
     BookingNotFoundError,
     BookingRepository,
+    ServiceRecord,
+    SlotCandidate,
     SlotConflictError,
 )
 from app.db.tenant_timezone_cache import get_cached_tenant_timezone
@@ -28,11 +31,27 @@ logger = logging.getLogger(__name__)
 _BOOKING_COMMANDS = frozenset(
     {
         ActionEnum.SEARCH_SLOTS,
+        ActionEnum.RECOMMEND_SLOTS,
+        ActionEnum.CONFIRM_BOOKING,
         ActionEnum.CREATE_BOOKING,
         ActionEnum.FIND_CANCELABLE_BOOKING,
         ActionEnum.CANCEL_BOOKING,
+        ActionEnum.LOOKUP_SERVICE_PRICE,
+        ActionEnum.VALIDATE_SERVICE,
     }
 )
+_RECOMMEND_HORIZON_DAYS = 14
+_RECOMMEND_MAX_SLOTS = 5
+_SEARCH_NEARBY_MAX_SLOTS = 3
+
+
+
+class AmbiguousServiceError(Exception):
+    """Raised when a service name matches multiple catalog entries."""
+
+    def __init__(self, candidates: list[ServiceRecord]) -> None:
+        self.candidates = candidates
+        super().__init__(f"Ambiguous service: {len(candidates)} candidates")
 
 
 class BookingAction:
@@ -53,13 +72,56 @@ class BookingAction:
         try:
             if command_type == ActionEnum.SEARCH_SLOTS:
                 result = self.search_slots(context)
+            elif command_type == ActionEnum.RECOMMEND_SLOTS:
+                result = self.recommend_slots(context)
+            elif command_type == ActionEnum.CONFIRM_BOOKING:
+                result = self.confirm_booking_preview(context)
             elif command_type == ActionEnum.CREATE_BOOKING:
                 result = self.create_booking(context)
             elif command_type == ActionEnum.FIND_CANCELABLE_BOOKING:
                 result = self.find_cancelable_booking_for_confirmation(context)
+            elif command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
+                result = self.lookup_service_price(context)
+            elif command_type == ActionEnum.VALIDATE_SERVICE:
+                result = self.validate_service(context)
             else:
                 booking_id = context.state.pending_cancel_booking_id
                 result = self.cancel_booking(context, booking_id)
+        except AmbiguousServiceError as exc:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            if command_type in (
+                ActionEnum.SEARCH_SLOTS,
+                ActionEnum.RECOMMEND_SLOTS,
+                ActionEnum.LOOKUP_SERVICE_PRICE,
+                ActionEnum.VALIDATE_SERVICE,
+            ):
+                return ActionSummary(
+                    command_type=command_type,
+                    input=input_data,
+                    success=True,
+                    result_summary={
+                        "ambiguous_services": [
+                            {
+                                "id": candidate.id,
+                                "name": candidate.name,
+                                "price_text": format_service_price(candidate),
+                            }
+                            for candidate in exc.candidates
+                        ]
+                    },
+                    duration_ms=duration_ms,
+                    error=None,
+                )
+            return ActionSummary(
+                command_type=command_type,
+                input=input_data,
+                success=False,
+                result_summary=None,
+                duration_ms=duration_ms,
+                error="Ambiguous service",
+                error_code=ActionErrorCode.VALIDATION_FAILED,
+                invalid_field="service",
+            )
         except ActionExecutionError as exc:
             duration_ms = int((time.perf_counter() - started) * 1000)
             return ActionSummary(
@@ -99,10 +161,13 @@ class BookingAction:
         booking = context.state.booking
         self._validate_booking_for_search(booking)
         tenant_id = self._require_tenant_id(context)
+        timezone = self._require_tenant_timezone(tenant_id)
+        self._validate_date_not_past(booking, timezone)
         service = self._resolve_service(tenant_id, booking)
         staff = self._resolve_staff(tenant_id)
         target_date = self._parse_booking_date(booking)
-        timezone = self._require_tenant_timezone(tenant_id)
+        business_hours = self._repository.get_tenant_business_hours(tenant_id)
+        day_hours = resolve_day_hours(business_hours, target_date)
         slots = self._repository.find_available_slots(
             tenant_id,
             staff.id,
@@ -110,26 +175,88 @@ class BookingAction:
             target_date,
             staff.name,
             timezone,
+            day_hours,
         )
         if not slots:
+            if day_hours is None:
+                raise ActionExecutionError(
+                    "Salon is closed on this day",
+                    error_code=ActionErrorCode.UNAVAILABLE,
+                )
             raise ActionExecutionError(
-                "No slots returned",
-                error_code=ActionErrorCode.VALIDATION_FAILED,
-                invalid_field="time",
+                "No availability that day",
+                error_code=ActionErrorCode.FULLY_BOOKED,
             )
+        selected = self._select_slots_for_requested_time(slots, booking.time or "")
         return [
             {"date": slot.date, "time": slot.time, "staff": slot.staff}
-            for slot in slots
+            for slot in selected
         ]
+
+    def recommend_slots(self, context: SessionContext) -> list[dict[str, str]]:
+        """Find the soonest day (within horizon) that still has open slots."""
+        booking = context.state.booking
+        self._require_fields(booking, service=True)
+        tenant_id = self._require_tenant_id(context)
+        timezone_name = self._require_tenant_timezone(tenant_id)
+        service = self._resolve_service(tenant_id, booking)
+        staff = self._resolve_staff(tenant_id)
+        business_hours = self._repository.get_tenant_business_hours(tenant_id)
+        tz = ZoneInfo(timezone_name)
+        today = datetime.now(tz).date()
+
+        for offset in range(0, _RECOMMEND_HORIZON_DAYS + 1):
+            target_date = today + timedelta(days=offset)
+            day_hours = resolve_day_hours(business_hours, target_date)
+            if day_hours is None:
+                continue
+            slots = self._repository.find_available_slots(
+                tenant_id,
+                staff.id,
+                service.duration_minutes,
+                target_date,
+                staff.name,
+                timezone_name,
+                day_hours,
+            )
+            if slots:
+                limited = slots[:_RECOMMEND_MAX_SLOTS]
+                return [
+                    {"date": slot.date, "time": slot.time, "staff": slot.staff}
+                    for slot in limited
+                ]
+
+        raise ActionExecutionError(
+            "No availability in recommendation horizon",
+            error_code=ActionErrorCode.FULLY_BOOKED,
+        )
+
+    def confirm_booking_preview(self, context: SessionContext) -> dict[str, Any]:
+        """Validate booking fields and return a preview without writing to the DB."""
+        booking = context.state.booking
+        self._validate_booking_for_create(booking)
+        tenant_id = self._require_tenant_id(context)
+        timezone = self._require_tenant_timezone(tenant_id)
+        self._validate_date_not_past(booking, timezone)
+        service = self._resolve_service(tenant_id, booking)
+        staff = self._resolve_staff(tenant_id)
+        return {
+            "service": service.name,
+            "price_text": format_service_price(service),
+            "date": booking.date,
+            "time": booking.time,
+            "staff": staff.name,
+        }
 
     def create_booking(self, context: SessionContext) -> dict[str, Any]:
         booking = context.state.booking
         self._validate_booking_for_create(booking)
         tenant_id = self._require_tenant_id(context)
+        timezone = self._require_tenant_timezone(tenant_id)
+        self._validate_date_not_past(booking, timezone)
         service = self._resolve_service(tenant_id, booking)
         staff = self._resolve_staff(tenant_id)
         customer = self._resolve_customer_for_create(context)
-        timezone = self._require_tenant_timezone(tenant_id)
         start_time, end_time = booking_window_to_utc(
             booking.date or "",
             booking.time or "",
@@ -155,6 +282,7 @@ class BookingAction:
             "booking_id": record.id,
             "status": record.status,
             "service": service.name,
+            "price_text": format_service_price(service),
             "date": booking.date,
             "time": booking.time,
             "staff": staff.name,
@@ -173,9 +301,14 @@ class BookingAction:
             customer.id,
             timezone_name,
         )
+        service_ids = list(dict.fromkeys(record.service_id for record in records))
+        services_by_id = self._repository.get_services_by_ids(
+            tenant_id,
+            service_ids,
+        )
         bookings: list[dict[str, str]] = []
         for record in records:
-            service = self._repository.get_service_by_id(tenant_id, record.service_id)
+            service = services_by_id.get(record.service_id)
             service_name = service.name if service is not None else "appointment"
             bookings.append(
                 {
@@ -229,34 +362,56 @@ class BookingAction:
             "time": booking.time,
         }
 
+    def lookup_service_price(self, context: SessionContext) -> dict[str, str]:
+        booking = context.state.booking
+        tenant_id = self._require_tenant_id(context)
+        service = self._resolve_service(tenant_id, booking)
+        return {
+            "service": service.name,
+            "price_text": format_service_price(service),
+            "duration_minutes": str(service.duration_minutes),
+        }
+
+    def validate_service(self, context: SessionContext) -> dict[str, str]:
+        """Resolve booking.service against the catalog (no DB writes / no price)."""
+        booking = context.state.booking
+        tenant_id = self._require_tenant_id(context)
+        service = self._resolve_service(tenant_id, booking)
+        return {"service": service.name}
+
     @staticmethod
-    def _format_booking_local_date(start_time: datetime, timezone_name: str) -> str:
+    def _resolve_tzinfo(timezone_name: str) -> tzinfo:
         normalized = timezone_name.strip()
         if normalized in {"UTC", "Etc/UTC", "Z"}:
-            local = start_time.astimezone(timezone.utc)
-        else:
-            local = start_time.astimezone(ZoneInfo(normalized))
+            return timezone.utc
+        return ZoneInfo(normalized)
+
+    @staticmethod
+    def _format_booking_local_date(start_time: datetime, timezone_name: str) -> str:
+        local = start_time.astimezone(BookingAction._resolve_tzinfo(timezone_name))
         return local.strftime("%Y-%m-%d")
 
     @staticmethod
     def _format_booking_local_time(start_time: datetime, timezone_name: str) -> str:
-        normalized = timezone_name.strip()
-        if normalized in {"UTC", "Etc/UTC", "Z"}:
-            local = start_time.astimezone(timezone.utc)
-        else:
-            local = start_time.astimezone(ZoneInfo(normalized))
+        local = start_time.astimezone(BookingAction._resolve_tzinfo(timezone_name))
         return local.strftime("%H:%M")
 
     def _resolve_service(self, tenant_id: str, booking: BookingState):
         name = (booking.service or "").strip()
         service = self._repository.find_service_by_name(tenant_id, name)
-        if service is None:
+        if service is not None:
+            return service
+
+        candidates = self._repository.find_services_by_partial_name(tenant_id, name)
+        if not candidates:
             raise ActionExecutionError(
                 "Service not offered",
                 error_code=ActionErrorCode.VALIDATION_FAILED,
                 invalid_field="service",
             )
-        return service
+        if len(candidates) == 1:
+            return candidates[0]
+        raise AmbiguousServiceError(candidates)
 
     def _resolve_staff(self, tenant_id: str):
         staff = self._repository.get_default_staff(tenant_id)
@@ -320,6 +475,44 @@ class BookingAction:
         return raw.strip()
 
     @staticmethod
+    def _time_to_minutes(time_text: str) -> int | None:
+        normalized = time_text.strip()
+        if len(normalized) >= 5 and normalized[2] == ":":
+            normalized = normalized[:5]
+        try:
+            parsed = datetime.strptime(normalized, "%H:%M")
+        except ValueError:
+            return None
+        return parsed.hour * 60 + parsed.minute
+
+    @classmethod
+    def _select_slots_for_requested_time(
+        cls,
+        slots: list[SlotCandidate],
+        requested_time: str,
+    ) -> list[SlotCandidate]:
+        """Return the exact match, or the nearest nearby openings."""
+        requested_minutes = cls._time_to_minutes(requested_time)
+        if requested_minutes is None:
+            return slots[:_SEARCH_NEARBY_MAX_SLOTS]
+
+        for slot in slots:
+            slot_minutes = cls._time_to_minutes(slot.time)
+            if slot_minutes == requested_minutes:
+                return [slot]
+
+        ranked = sorted(
+            slots,
+            key=lambda slot: (
+                abs((cls._time_to_minutes(slot.time) or 0) - requested_minutes),
+                cls._time_to_minutes(slot.time) or 0,
+            ),
+        )
+        nearest = ranked[:_SEARCH_NEARBY_MAX_SLOTS]
+        nearest.sort(key=lambda slot: cls._time_to_minutes(slot.time) or 0)
+        return nearest
+
+    @staticmethod
     def _parse_booking_date(booking: BookingState) -> date:
         raw = booking.date
         if raw is None:
@@ -345,7 +538,6 @@ class BookingAction:
             date=True,
             time=True,
         )
-        BookingAction._validate_date_not_past(booking)
         BookingAction._validate_time_window(booking)
 
     @staticmethod
@@ -356,7 +548,6 @@ class BookingAction:
             date=True,
             time=True,
         )
-        BookingAction._validate_date_not_past(booking)
         BookingAction._validate_time_window(booking)
 
     @staticmethod
@@ -383,7 +574,7 @@ class BookingAction:
                 )
 
     @staticmethod
-    def _validate_date_not_past(booking: BookingState) -> None:
+    def _validate_date_not_past(booking: BookingState, timezone_name: str) -> None:
         raw = booking.date
         if raw is None:
             return
@@ -395,7 +586,8 @@ class BookingAction:
                 error_code=ActionErrorCode.VALIDATION_FAILED,
                 invalid_field="date",
             ) from exc
-        if parsed < date.today():
+        today = datetime.now(BookingAction._resolve_tzinfo(timezone_name)).date()
+        if parsed < today:
             raise ActionExecutionError(
                 "Date is in the past",
                 error_code=ActionErrorCode.VALIDATION_FAILED,

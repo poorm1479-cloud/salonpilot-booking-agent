@@ -6,7 +6,7 @@ from supabase import Client
 
 from app.db.supabase_client import get_supabase_client
 from app.core.session_manager.context import SessionContext
-from app.core.session_manager.store import SessionStore
+from app.core.session_manager.store import SessionStore, TurnLogEntry
 from app.schemas.state import StateSnapshot
 
 
@@ -144,19 +144,28 @@ class SupabaseSessionStore(SessionStore):
         tenant_id: str | None,
         session_id: str,
         state: StateSnapshot,
+        *,
+        turn_log: TurnLogEntry | None = None,
     ) -> SessionContext:
         if not tenant_id:
             raise ValueError("tenant_id is required for Supabase session storage")
+        payload: dict[str, Any] = {
+            "p_conversation_id": session_id,
+            "p_tenant_id": tenant_id,
+            "p_state": state.model_dump(mode="json"),
+            "p_stage": state.stage.value,
+            "p_user_text": turn_log.user_text if turn_log is not None else "",
+            "p_assistant_text": (
+                turn_log.assistant_text if turn_log is not None else ""
+            ),
+            "p_intent": turn_log.intent if turn_log is not None else None,
+            "p_entities": turn_log.entities if turn_log is not None else None,
+            "p_decision_action": (
+                turn_log.decision_action if turn_log is not None else None
+            ),
+        }
         try:
-            response = self._client.rpc(
-                "persist_turn",
-                {
-                    "p_conversation_id": session_id,
-                    "p_tenant_id": tenant_id,
-                    "p_state": state.model_dump(mode="json"),
-                    "p_stage": state.stage.value,
-                },
-            ).execute()
+            response = self._client.rpc("persist_turn", payload).execute()
         except APIError as exc:
             message = str(exc).lower()
             if "conversation not found" in message or exc.code in (

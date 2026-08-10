@@ -37,6 +37,13 @@ export type DecisionSummary = {
     time: string;
   } | null;
   clear_offered_cancel_bookings?: boolean;
+  offered_services?: Array<{
+    id: string;
+    name: string;
+    price_text: string;
+  }> | null;
+  clear_offered_services?: boolean;
+  set_booking_service?: string | null;
   pending_cancel_booking_id?: string | null;
   pending_cancel_customer_name?: string | null;
   clear_pending_cancel?: boolean;

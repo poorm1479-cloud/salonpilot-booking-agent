@@ -6,6 +6,7 @@ import uuid
 
 from app.core.session_manager.context import SessionContext
 from app.core.session_manager.memory_store import MemorySessionStore
+from app.core.session_manager.store import TurnLogEntry
 from app.schemas.enums.stage import StageEnum
 from app.schemas.state import BookingState, CustomerState, StateSnapshot
 
@@ -51,3 +52,32 @@ def test_persist_turn_matches_update_state_then_increment_turn() -> None:
     assert via_persist.state.model_dump(mode="json") == via_separate.state.model_dump(
         mode="json",
     )
+
+
+def test_persist_turn_accepts_turn_log_without_error() -> None:
+    store = MemorySessionStore()
+    session_id = str(uuid.uuid4())
+    store.create(_start_context(session_id, turn_index=0))
+    new_state = StateSnapshot(
+        stage=StageEnum.COLLECTING_DATE,
+        booking=BookingState(service="Haircut"),
+        customer=CustomerState(),
+        offered_slots=[],
+    )
+    turn_log = TurnLogEntry(
+        user_text="Haircut",
+        assistant_text="What date works?",
+        intent="BOOK_APPOINTMENT",
+        entities=None,
+        decision_action=None,
+    )
+
+    result = store.persist_turn(
+        "tenant-a",
+        session_id,
+        new_state,
+        turn_log=turn_log,
+    )
+
+    assert result.turn_index == 1
+    assert store._turn_logs[session_id] == [turn_log]  # noqa: SLF001

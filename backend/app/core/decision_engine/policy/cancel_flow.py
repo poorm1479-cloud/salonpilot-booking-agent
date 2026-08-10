@@ -3,11 +3,12 @@
 from app.core.decision_engine import messages
 from app.core.decision_engine.conditions import (
     clear_offered_cancel_bookings,
+    clear_offered_services,
     clear_offered_slot_selection,
+    confirmation_no,
+    confirmation_yes,
     has_explicit_human_request,
     names_roughly_match,
-    phone_confirmation_no,
-    phone_confirmation_yes,
     resolve_offered_cancel_booking_selection,
     spoken_name_from_input,
 )
@@ -44,10 +45,13 @@ class CancelFlow:
             merged_state.selected_slot_id or merged_state.offered_slots
         )
         cancel_list_cleanup = bool(merged_state.offered_cancel_bookings)
+        service_cleanup = bool(merged_state.offered_services)
         if slot_cleanup:
             merged_state = clear_offered_slot_selection(merged_state)
         if cancel_list_cleanup:
             merged_state = clear_offered_cancel_bookings(merged_state)
+        if service_cleanup:
+            merged_state = clear_offered_services(merged_state)
 
         def _finish(decision: DecisionSummary) -> DecisionSummary:
             updates: dict[str, bool] = {}
@@ -55,6 +59,8 @@ class CancelFlow:
                 updates["clear_offered_slots"] = True
             if cancel_list_cleanup:
                 updates["clear_offered_cancel_bookings"] = True
+            if service_cleanup:
+                updates["clear_offered_services"] = True
             if updates:
                 return decision.model_copy(update=updates)
             return decision
@@ -124,7 +130,7 @@ class CancelFlow:
                 set_phone_confirmed=True,
             )
 
-        if phone_confirmation_yes(nlu_result):
+        if confirmation_yes(nlu_result):
             return self._shared.from_rule(
                 ConversationRule.FIND_CANCELABLE_BOOKING,
                 "User confirmed phone number for cancellation",
@@ -132,7 +138,7 @@ class CancelFlow:
                 set_phone_confirmed=True,
             )
 
-        if phone_confirmation_no(nlu_result):
+        if confirmation_no(nlu_result):
             return self._shared.from_rule(
                 ConversationRule.ASK_PHONE,
                 "User rejected phone number without replacement",
@@ -158,14 +164,7 @@ class CancelFlow:
         *,
         user_text: str = "",
     ) -> DecisionSummary:
-        if has_explicit_human_request(user_text):
-            return self._shared.from_rule(
-                ConversationRule.END_CONVERSATION,
-                "User explicitly requested human transfer",
-                context.state,
-            )
-
-        if phone_confirmation_yes(nlu_result):
+        def _on_yes() -> DecisionSummary:
             stored_name = context.state.pending_cancel_customer_name
             if stored_name is None or not stored_name.strip():
                 return self._shared.from_rule(
@@ -182,8 +181,12 @@ class CancelFlow:
                 clear_cancel_name_retry=True,
             )
 
-        if phone_confirmation_no(nlu_result):
-            return DecisionSummary(
+        return self._shared.decide_yes_no_gate(
+            nlu_result,
+            user_text,
+            context.state,
+            on_yes=_on_yes,
+            on_no=lambda: DecisionSummary(
                 decision_type=DecisionType.ASK_MORE_INFO,
                 reason="User declined cancel confirmation",
                 had_action=False,
@@ -192,15 +195,10 @@ class CancelFlow:
                 next_stage=StageEnum.COMPLETED,
                 clear_pending_cancel=True,
                 clear_offered_cancel_bookings=True,
-            )
-
-        return DecisionSummary(
-            decision_type=DecisionType.ASK_MORE_INFO,
-            reason="Ambiguous cancel confirmation response",
-            had_action=False,
-            action_command=None,
-            response_prompt=messages.cancel_confirmation_clarify_prompt(),
-            next_stage=StageEnum.CONFIRM_CANCEL,
+            ),
+            ambiguous_prompt=messages.cancel_confirmation_clarify_prompt(),
+            stay_stage=StageEnum.CONFIRM_CANCEL,
+            ambiguous_reason="Ambiguous cancel confirmation response",
         )
 
     def decide_while_confirm_cancel_select(

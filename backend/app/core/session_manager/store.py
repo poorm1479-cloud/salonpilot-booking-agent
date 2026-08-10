@@ -1,7 +1,18 @@
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Any
 
 from app.core.session_manager.context import SessionContext
 from app.schemas.state import StateSnapshot
+
+
+@dataclass(frozen=True)
+class TurnLogEntry:
+    user_text: str
+    assistant_text: str
+    intent: str | None = None
+    entities: dict[str, Any] | None = None
+    decision_action: str | None = None
 
 
 class SessionStore(ABC):
@@ -38,5 +49,7 @@ class SessionStore(ABC):
         tenant_id: str | None,
         session_id: str,
         state: StateSnapshot,
+        *,
+        turn_log: TurnLogEntry | None = None,
     ) -> SessionContext:
         ...

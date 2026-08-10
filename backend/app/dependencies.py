@@ -14,6 +14,7 @@ from app.core.session_manager.supabase_store import SupabaseSessionStore
 from app.core.actions.booking import BookingAction
 from app.db.booking_repository import BookingRepository
 from app.db.tenant_repository import TenantRepository
+from app.db.twilio_number_service import TwilioNumberService
 
 
 def _session_store_backend() -> str:
@@ -45,8 +46,12 @@ def _get_decision_engine() -> DecisionEngine:
 
 
 @lru_cache
-def _get_booking_repository() -> BookingRepository:
+def get_booking_repository() -> BookingRepository:
     return BookingRepository()
+
+
+# Backward-compatible alias used by orchestrator wiring.
+_get_booking_repository = get_booking_repository
 
 
 @lru_cache
@@ -57,6 +62,11 @@ def _get_action_executor() -> ActionExecutor:
 @lru_cache
 def get_tenant_repository() -> TenantRepository:
     return TenantRepository()
+
+
+@lru_cache
+def get_twilio_number_service() -> TwilioNumberService:
+    return TwilioNumberService()
 
 
 @lru_cache

@@ -22,6 +22,7 @@ class PlaceSearchResult(BaseModel):
     lat: float
     lng: float
     google_place_id: str | None = None
+    website: str | None = None
 
 
 class SerpApiError(Exception):
@@ -58,12 +59,20 @@ def _parse_local_result(item: dict[str, Any]) -> PlaceSearchResult | None:
     place_id = item.get("place_id")
     google_place_id = place_id.strip() if isinstance(place_id, str) and place_id.strip() else None
 
+    website_raw = item.get("website")
+    website = (
+        website_raw.strip()
+        if isinstance(website_raw, str) and website_raw.strip()
+        else None
+    )
+
     return PlaceSearchResult(
         name=title.strip(),
         formatted_address=address.strip(),
         lat=float(latitude),
         lng=float(longitude),
         google_place_id=google_place_id,
+        website=website,
     )
 
 

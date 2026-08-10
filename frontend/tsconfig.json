@@ -20,14 +20,14 @@
     ],
     "paths": {
       "@/*": ["./*"],
-      "@shared/*": ["../shared/types/*"]
+      "@shared/*": ["./shared/types/*"]
     }
   },
   "include": [
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
-    "../shared/types/**/*.ts",
+    "./shared/types/**/*.ts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
     "**/*.mts"

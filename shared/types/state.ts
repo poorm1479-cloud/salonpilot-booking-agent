@@ -9,6 +9,8 @@ export type StateSnapshot = {
   stage: StageEnum;
   booking: {
     service: string | null;
+    /** Catalog-verified service name; skip re-validation while this matches service. */
+    confirmed_service_name?: string | null;
     date: string | null;
     time: string | null;
     staff: string | null;
@@ -28,6 +30,11 @@ export type StateSnapshot = {
     service: string;
     date: string;
     time: string;
+  }>;
+  offered_services?: Array<{
+    id: string;
+    name: string;
+    price_text: string;
   }>;
   pending_cancel_booking_id?: string | null;
   pending_cancel_customer_name?: string | null;

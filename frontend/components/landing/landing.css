@@ -1,0 +1,374 @@
+/* SalonPilot onboarding-style landing — prefix: lp- */
+
+.lp-root {
+  --lp-bg: #0e1621;
+  --lp-text: #ffffff;
+  --lp-sub: #8b9baa;
+  --lp-accent: #2aabee;
+  --lp-accent-light: #35b8f5;
+  --lp-dot-inactive: #2a3544;
+  --lp-card-bg: #1b2836;
+
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--lp-bg);
+  color: var(--lp-text);
+  overflow: hidden;
+  height: 100dvh;
+  width: 100%;
+  touch-action: pan-y;
+  transition: background 0.3s, color 0.3s;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+}
+
+.lp-root[data-theme="light"] {
+  --lp-bg: #ffffff;
+  --lp-text: #1b2836;
+  --lp-sub: #6b7b8a;
+  --lp-accent: #2aabee;
+  --lp-accent-light: #35b8f5;
+  --lp-dot-inactive: #d0d8e0;
+  --lp-card-bg: #f4f6f8;
+}
+
+.lp-root *,
+.lp-root *::before,
+.lp-root *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html:has(.lp-root),
+body:has(.lp-root) {
+  overflow: hidden;
+  height: 100%;
+}
+
+.lp-theme-toggle {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 100;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: var(--lp-card-bg);
+  color: var(--lp-sub);
+  font-size: 18px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.3s;
+}
+
+.lp-slider {
+  display: flex;
+  height: 100dvh;
+  transition: transform 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  will-change: transform;
+}
+
+.lp-slide {
+  min-width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 30px 160px;
+  flex-shrink: 0;
+}
+
+.lp-icon-area {
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 40px;
+  position: relative;
+  background: var(--lp-accent);
+}
+
+.lp-icon-area svg {
+  width: 70px;
+  height: 70px;
+}
+
+.lp-slide h1 {
+  font-size: 28px;
+  font-weight: 600;
+  margin-bottom: 14px;
+  text-align: center;
+  letter-spacing: -0.5px;
+  color: var(--lp-text);
+}
+
+.lp-tagline {
+  font-size: 16px;
+  color: var(--lp-sub);
+  text-align: center;
+  line-height: 1.6;
+  max-width: 300px;
+}
+
+.lp-tagline strong {
+  color: var(--lp-text);
+  font-weight: 600;
+}
+
+.lp-dots {
+  position: fixed;
+  bottom: 120px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  z-index: 10;
+}
+
+.lp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lp-dot-inactive);
+  transition: background 0.3s, transform 0.3s;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.lp-dot.is-active {
+  background: var(--lp-accent);
+  transform: scale(1.3);
+}
+
+.lp-cta-area {
+  position: fixed;
+  bottom: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+}
+
+.lp-cta-btn {
+  display: block;
+  width: 260px;
+  padding: 16px 0;
+  border-radius: 28px;
+  border: none;
+  background: var(--lp-accent);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0.3px;
+  transition: opacity 0.2s;
+  text-align: center;
+  text-decoration: none;
+  font-family: inherit;
+}
+
+.lp-cta-btn:hover {
+  opacity: 0.9;
+}
+
+/* ===== ICON ANIMATIONS ===== */
+
+@keyframes lp-scissorOpen {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-15deg);
+  }
+}
+
+@keyframes lp-scissorClose {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(15deg);
+  }
+}
+
+.lp-scissors-left {
+  transform-origin: 50% 55%;
+  animation: lp-scissorOpen 2s ease-in-out infinite;
+}
+
+.lp-scissors-right {
+  transform-origin: 50% 55%;
+  animation: lp-scissorClose 2s ease-in-out infinite;
+}
+
+@keyframes lp-calFill1 {
+  0%,
+  20% {
+    opacity: 0;
+  }
+  30%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lp-calFill2 {
+  0%,
+  35% {
+    opacity: 0;
+  }
+  45%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lp-calFill3 {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  60%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lp-calFill4 {
+  0%,
+  65% {
+    opacity: 0;
+  }
+  75%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lp-calFill5 {
+  0%,
+  75% {
+    opacity: 0;
+  }
+  85%,
+  100% {
+    opacity: 1;
+  }
+}
+
+.lp-cal-d1 {
+  animation: lp-calFill1 3s ease infinite;
+}
+.lp-cal-d2 {
+  animation: lp-calFill2 3s ease infinite;
+}
+.lp-cal-d3 {
+  animation: lp-calFill3 3s ease infinite;
+}
+.lp-cal-d4 {
+  animation: lp-calFill4 3s ease infinite;
+}
+.lp-cal-d5 {
+  animation: lp-calFill5 3s ease infinite;
+}
+
+@keyframes lp-stackIn1 {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  25%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes lp-stackIn2 {
+  0%,
+  30% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  45%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes lp-stackIn3 {
+  0%,
+  50% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  65%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lp-stack-1 {
+  animation: lp-stackIn1 3s ease infinite;
+}
+.lp-stack-2 {
+  animation: lp-stackIn2 3s ease infinite;
+}
+.lp-stack-3 {
+  animation: lp-stackIn3 3s ease infinite;
+}
+
+@keyframes lp-bellShake {
+  0%,
+  70%,
+  100% {
+    transform: rotate(0deg);
+  }
+  75% {
+    transform: rotate(12deg);
+  }
+  80% {
+    transform: rotate(-10deg);
+  }
+  85% {
+    transform: rotate(8deg);
+  }
+  90% {
+    transform: rotate(-6deg);
+  }
+  95% {
+    transform: rotate(3deg);
+  }
+}
+
+.lp-bell-icon {
+  transform-origin: 50% 15%;
+  animation: lp-bellShake 3s ease-in-out infinite;
+}
+
+@keyframes lp-pricePop {
+  0%,
+  30% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  60%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.lp-price-num {
+  animation: lp-pricePop 2.5s ease infinite;
+}

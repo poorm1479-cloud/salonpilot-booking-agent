@@ -1,0 +1,12 @@
+# Railway service: Web (Next.js)
+# Dashboard → Settings → Root Directory: leave empty (repo root).
+# Do NOT set Root Directory to frontend — build needs ./shared.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.web"
+
+[deploy]
+healthcheckPath = "/"
+healthcheckTimeout = 100
+restartPolicyType = "ON_FAILURE"

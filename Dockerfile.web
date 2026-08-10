@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+
+FROM node:20-bookworm-slim AS deps
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN npm ci --prefix frontend
+
+FROM node:20-bookworm-slim AS builder
+WORKDIR /app
+COPY --from=deps /app/frontend/node_modules ./frontend/node_modules
+COPY shared ./shared
+COPY frontend ./frontend
+
+ENV NEXT_TELEMETRY_DISABLED=1
+# Sync explicitly (do not rely on npm lifecycle hooks alone).
+RUN node frontend/scripts/sync-shared.mjs && npm run build --prefix frontend
+
+FROM node:20-bookworm-slim AS runner
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1
+
+COPY --from=builder /app/frontend ./frontend
+COPY --from=builder /app/shared ./shared
+
+WORKDIR /app/frontend
+EXPOSE 3000
+CMD ["sh", "-c", "npm run start -- --port ${PORT:-3000}"]

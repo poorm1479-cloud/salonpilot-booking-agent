@@ -1,6 +1,7 @@
 import type { TurnResult } from "@shared/turn";
+import { getApiBaseUrl } from "./api-base";
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = getApiBaseUrl();
 const DEBUG_TURN_URL = `${API_BASE}/debug/turn`;
 const CREATE_SESSION_URL = `${API_BASE}/sessions`;
 
@@ -60,7 +61,7 @@ export async function createSession(
     });
   } catch {
     throw new DebugApiError(
-      "Network error: could not reach the backend at http://localhost:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 
@@ -99,7 +100,7 @@ export async function sendDebugTurn(
     });
   } catch {
     throw new DebugApiError(
-      "Network error: could not reach the backend at http://localhost:8000",
+      `Network error: could not reach the backend at ${API_BASE}`,
     );
   }
 

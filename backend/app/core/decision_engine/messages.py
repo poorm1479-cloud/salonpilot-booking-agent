@@ -8,18 +8,46 @@ from app.schemas.enums.intent import IntentEnum
 
 def message_for_action(command_type: ActionEnum, *, success: bool) -> str | None:
     if command_type == ActionEnum.SEARCH_SLOTS and success:
-        return "I found available times."
+        return "Great — I found some available times."
+    if command_type == ActionEnum.RECOMMEND_SLOTS and success:
+        return "Great — here are the next available times."
     if command_type == ActionEnum.OFFER_SLOTS:
-        return "Here are the available times."
+        return "Here are the times that are open."
     if command_type == ActionEnum.CONFIRM_BOOKING:
-        return "Shall I confirm this booking?"
+        return (
+            "Great, I've got everything I need — "
+            "shall I go ahead and book that for you?"
+        )
     if command_type == ActionEnum.CREATE_BOOKING and success:
-        return "Your booking is confirmed."
+        return "You're all set! Your booking is confirmed."
     if command_type == ActionEnum.CANCEL_BOOKING and success:
-        return "Your appointment has been cancelled."
+        return "All done — your appointment has been cancelled."
     if command_type == ActionEnum.TRANSFER_AGENT:
-        return "I'll connect you with a team member."
+        return "Sure — I'll connect you with a team member."
     return None
+
+
+def _format_offered_slots_list(offered_slots: list[str]) -> str:
+    return ", ".join(
+        f"{index}) {format_offered_slot_label(slot_id)}"
+        for index, slot_id in enumerate(offered_slots, start=1)
+    )
+
+
+def recommend_slots_prompt(offered_slots: list[str]) -> str:
+    options = _format_offered_slots_list(offered_slots)
+    return (
+        f"Here are the next openings I found: {options}. "
+        "Which one works for you? Just say the number or the time."
+    )
+
+
+def offer_slots_prompt(offered_slots: list[str]) -> str:
+    options = _format_offered_slots_list(offered_slots)
+    return (
+        f"That time isn't available. Here are the closest options: {options}. "
+        "Which one works for you? You can say the number or the time."
+    )
 
 
 def ask_prompt(command_type: ActionEnum, *, for_cancel: bool = False) -> str:
@@ -48,7 +76,7 @@ def ask_prompt(command_type: ActionEnum, *, for_cancel: bool = False) -> str:
             else "Which staff member would you prefer?"
         )
     if command_type == ActionEnum.ASK_NAME:
-        return "May I have your name for the booking?"
+        return "And could I get your name for the booking?"
     if command_type == ActionEnum.ASK_PHONE:
         return (
             "What's the phone number on the appointment?"
@@ -60,14 +88,15 @@ def ask_prompt(command_type: ActionEnum, *, for_cancel: bool = False) -> str:
 
 def invalid_phone_format_prompt() -> str:
     return (
-        "That number doesn't look valid. "
-        "Please use digits only, for example 010-1234-5678."
+        "Sorry, that number doesn't look valid. "
+        "Please use digits only — for example, 010-1234-5678."
     )
 
 
 def confirm_cancel_prompt(service: str, date: str, time: str) -> str:
     return (
-        f"Would you like to cancel your {service} appointment on {date} at {time}?"
+        f"Just to confirm — would you like to cancel your {service} "
+        f"appointment on {date} at {time}?"
     )
 
 
@@ -107,50 +136,76 @@ def reselect_cancel_booking_prompt(bookings: list[dict[str, str]]) -> str:
         for index, booking in enumerate(bookings, start=1)
     )
     return (
-        "I didn't catch which appointment you meant. "
-        f"Please pick one of these: {options}."
+        "Sorry, I didn't catch which appointment you meant. "
+        f"No worries — please pick one of these: {options}."
     )
 
 
 def no_upcoming_bookings_prompt() -> str:
     return (
         "I couldn't find any upcoming appointments under that number. "
-        "Could you double check the number?"
+        "Could you double-check the number for me?"
     )
 
 
 def cancel_confirmation_clarify_prompt() -> str:
     return (
         "Sorry, I didn't catch that — should I cancel that appointment? "
-        "Please reply yes or no."
+        "Just say yes or no."
     )
 
 
+def confirm_booking_prompt(
+    service: str,
+    price_text: str,
+    date: str,
+    time: str,
+) -> str:
+    return (
+        f"Great — ready to book {service} ({price_text}) on {date} at {time}? "
+        "Just say yes or no."
+    )
+
+
+def confirm_booking_clarify_prompt() -> str:
+    return (
+        "Sorry, I didn't catch that — should I book this appointment? "
+        "Just say yes or no."
+    )
+
+
+def booking_confirmation_declined_prompt() -> str:
+    return "No worries — what date and time would work better?"
+
+
 def confirm_cancel_name_prompt() -> str:
-    return "To confirm the cancellation, may I have your name please?"
+    return "To confirm the cancellation, could I get your name please?"
 
 
 def retry_confirm_cancel_name_prompt() -> str:
-    return "Could you please tell me your name one more time?"
+    return "Sorry about that — could you tell me your name one more time?"
 
 
 def cancel_aborted_prompt() -> str:
-    return "Got it, I won't cancel that appointment."
+    return "No worries — I won't cancel that appointment."
 
 
 def cancel_name_verification_transfer_prompt() -> str:
-    return "I'll connect you with a team member to verify that."
+    return "Sure — I'll connect you with a team member to verify that."
 
 
 def phone_confirmation_clarify_prompt() -> str:
     return (
         "Sorry, I didn't catch that — is the number I read back correct? "
-        "Please reply yes or no."
+        "Just say yes or no."
     )
 
 
 def confirm_phone_prompt(phone: str) -> str:
-    return f"I have your number as {phone} — is that right for your booking confirmation?"
+    return (
+        f"I have your number as {phone} — "
+        "does that look right for your booking confirmation?"
+    )
 
 
 def change_not_supported_prompt() -> str:
@@ -168,7 +223,7 @@ def greeting_prompt() -> str:
 
 
 def fallback_prompt() -> str:
-    return "Could you tell me a bit more about what you need?"
+    return "No worries — could you tell me a bit more about what you need?"
 
 
 def message_for_info_intent(intent: IntentEnum) -> str:
@@ -179,10 +234,7 @@ def message_for_info_intent(intent: IntentEnum) -> str:
             "would you like help booking an appointment?"
         )
     if intent == IntentEnum.ASK_PRICE:
-        return (
-            "Pricing varies by service, so it's best to have someone "
-            "give you an exact quote. Would you like to book first?"
-        )
+        return ask_price_which_service_prompt()
     if intent == IntentEnum.ASK_HOURS:
         return (
             "I'll check the exact business hours with someone for you. "
@@ -196,12 +248,59 @@ def message_for_info_intent(intent: IntentEnum) -> str:
     return fallback_prompt()
 
 
+def ask_price_which_service_prompt() -> str:
+    return "Sure — which service would you like pricing for?"
+
+
+def message_for_service_price(service_name: str, price_text: str) -> str:
+    return (
+        f"{service_name}: {price_text}. "
+        "Would you like help booking an appointment?"
+    )
+
+
+def booking_created_prompt(
+    service_name: str,
+    price_text: str,
+    date: str,
+    time: str,
+) -> str:
+    return (
+        f"You're all set! {service_name} ({price_text}) "
+        f"on {date} at {time}."
+    )
+
+
+def _numbered_service_options(offered_services: list[dict[str, str]]) -> str:
+    return ", ".join(
+        f"{index}) {service.get('name', 'service')} "
+        f"({service.get('price_text', '')})"
+        for index, service in enumerate(offered_services, start=1)
+    )
+
+
+def offer_services_prompt(offered_services: list[dict[str, str]]) -> str:
+    options = _numbered_service_options(offered_services)
+    return (
+        f"A few services match that: {options}. "
+        "Just say the number or the name."
+    )
+
+
+def reselect_service_prompt(offered_services: list[dict[str, str]]) -> str:
+    options = _numbered_service_options(offered_services)
+    return (
+        "Sorry, I didn't catch which service you meant. "
+        f"Just say the number or the name: {options}."
+    )
+
+
 def reselect_slot_prompt(offered_slots: list[str]) -> str:
     lines = [format_offered_slot_label(slot_id) for slot_id in offered_slots]
     options = "; ".join(lines)
     return (
-        "I didn't catch which time you wanted. "
-        f"Please pick one of these: {options}."
+        "Sorry, I didn't catch which time you wanted. "
+        f"No worries — please pick one of these: {options}."
     )
 
 
@@ -216,7 +315,7 @@ def format_offered_slot_label(slot_id: str) -> str:
 
 
 def end_prompt() -> str:
-    return "Thank you."
+    return "Thanks so much for calling!"
 
 
 def message_for_failure(
@@ -225,33 +324,132 @@ def message_for_failure(
     *,
     invalid_field: str | None = None,
 ) -> str:
+    if error_code == ActionErrorCode.ONBOARDING_INCOMPLETE:
+        return (
+            "Sorry, this salon hasn't finished setting up yet. "
+            "Please try again a little later."
+        )
     if command_type == ActionEnum.CREATE_BOOKING:
         match error_code:
             case ActionErrorCode.SLOT_CONFLICT:
-                return "That time was just booked by someone else — want me to find another?"
+                return (
+                    "Sorry, that time was just booked by someone else — "
+                    "want me to find another?"
+                )
             case ActionErrorCode.VALIDATION_FAILED:
                 if invalid_field == "time":
                     return (
-                        "That doesn't look like a valid time — please use a format like "
-                        "9 AM, 4:30 PM, or 16:00."
+                        "Sorry, that doesn't look like a valid time — "
+                        "please use a format like 9 AM, 4:30 PM, or 16:00."
                     )
-                return "That doesn't look like a valid time for this booking — could you give me another?"
+                return (
+                    "Sorry, that doesn't look like a valid time for this booking — "
+                    "could you give me another?"
+                )
             case ActionErrorCode.SYSTEM_ERROR:
-                return "I'm having trouble completing the booking right now — let me connect you with someone."
+                return (
+                    "Sorry, I'm having trouble completing the booking right now — "
+                    "let me connect you with someone."
+                )
+    if command_type == ActionEnum.CONFIRM_BOOKING:
+        match error_code:
+            case ActionErrorCode.VALIDATION_FAILED:
+                if invalid_field == "time":
+                    return (
+                        "Sorry, that doesn't look like a valid time — "
+                        "please use a format like 9 AM, 4:30 PM, or 16:00."
+                    )
+                return (
+                    "Sorry, that doesn't look like a valid time for this booking — "
+                    "could you give me another?"
+                )
+            case ActionErrorCode.SYSTEM_ERROR:
+                return (
+                    "Sorry, I'm having trouble completing the booking right now — "
+                    "let me connect you with someone."
+                )
     if command_type == ActionEnum.FIND_CANCELABLE_BOOKING:
         match error_code:
             case ActionErrorCode.VALIDATION_FAILED:
-                return "I couldn't find that booking to cancel — could you confirm the details?"
+                return (
+                    "Sorry, I couldn't find that booking to cancel — "
+                    "could you confirm the details?"
+                )
             case ActionErrorCode.SYSTEM_ERROR:
-                return "I'm having trouble looking up that booking — let me connect you with someone."
+                return (
+                    "Sorry, I'm having trouble looking up that booking — "
+                    "let me connect you with someone."
+                )
     if command_type == ActionEnum.CANCEL_BOOKING:
         match error_code:
             case ActionErrorCode.VALIDATION_FAILED:
-                return "I couldn't find that booking to cancel — could you confirm the details?"
+                return (
+                    "Sorry, I couldn't find that booking to cancel — "
+                    "could you confirm the details?"
+                )
             case ActionErrorCode.SYSTEM_ERROR:
-                return "I'm having trouble cancelling that right now — let me connect you with someone."
+                return (
+                    "Sorry, I'm having trouble cancelling that right now — "
+                    "let me connect you with someone."
+                )
             case ActionErrorCode.SLOT_CONFLICT:
                 return fallback_prompt()
     if command_type == ActionEnum.SEARCH_SLOTS:
-        return "I couldn't find any open times for that — want to try a different day?"
+        match error_code:
+            case ActionErrorCode.UNAVAILABLE:
+                return (
+                    "Looks like we're closed that day — would you like to try "
+                    "a different date, or should I recommend one?"
+                )
+            case ActionErrorCode.FULLY_BOOKED:
+                return (
+                    "That day is fully booked — would you like to try a different "
+                    "date, or should I recommend one?"
+                )
+            case _:
+                return (
+                    "I couldn't find any open times for that — want to try a "
+                    "different day, or should I recommend one?"
+                )
+    if command_type == ActionEnum.RECOMMEND_SLOTS:
+        match error_code:
+            case ActionErrorCode.FULLY_BOOKED:
+                return (
+                    "I couldn't find availability in the next couple of weeks — "
+                    "would you like to try a specific date, or should I connect "
+                    "you with someone?"
+                )
+            case _:
+                return (
+                    "I couldn't find a recommendation right now — "
+                    "would you like to try a specific date?"
+                )
+    if command_type == ActionEnum.LOOKUP_SERVICE_PRICE:
+        match error_code:
+            case ActionErrorCode.VALIDATION_FAILED:
+                return (
+                    "Sorry, I couldn't find that service. "
+                    "Which service would you like pricing for?"
+                )
+            case ActionErrorCode.SYSTEM_ERROR:
+                return (
+                    "Sorry, I'm having trouble looking up pricing right now — "
+                    "let me connect you with someone."
+                )
+            case _:
+                return ask_price_which_service_prompt()
+    if command_type == ActionEnum.VALIDATE_SERVICE:
+        match error_code:
+            case ActionErrorCode.VALIDATION_FAILED:
+                return (
+                    "Sorry, I couldn't find that service. "
+                    "Which service would you like to book?"
+                )
+            case ActionErrorCode.SYSTEM_ERROR:
+                return (
+                    "Sorry, I'm having trouble checking that service right now — "
+                    "let me connect you with someone."
+                )
+            case _:
+                return ask_prompt(ActionEnum.ASK_SERVICE)
     return fallback_prompt()

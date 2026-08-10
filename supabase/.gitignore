@@ -1,8 +1,26 @@
-# Supabase
+# Supabase CLI local state (never commit)
 .branches
 .temp
 
-# dotenvx
+# Secrets / env files
+# Plaintext local secrets stay out of git.
+# Encrypted dotenvx files (.env.production / .env.preview) may be committed.
+.env
+.env.*
+!.env.example
+!.env.production
+!.env.preview
+
+# dotenvx private keys & local overrides (always ignore)
 .env.keys
 .env.local
 .env.*.local
+
+# Local DB dumps / generated seed artifacts
+*.dump
+*.backup
+*.sql.gz
+/dumps/
+/backups/
+seed.local.sql
+seed.*.local.sql

@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from app.core.session_manager.context import SessionContext
-from app.core.session_manager.store import SessionStore
+from app.core.session_manager.store import SessionStore, TurnLogEntry
 from app.schemas.enums.stage import StageEnum
 from app.schemas.state import BookingState, CustomerState, StateSnapshot
 
@@ -92,9 +92,20 @@ class SessionManager:
         updated = context.model_copy(update={"state": state})
         return self._store.update(updated)
 
-    def persist_turn(self, session_id: str, state: StateSnapshot) -> SessionContext:
+    def persist_turn(
+        self,
+        session_id: str,
+        state: StateSnapshot,
+        *,
+        turn_log: TurnLogEntry | None = None,
+    ) -> SessionContext:
         context = self._require_session(session_id)
-        return self._store.persist_turn(context.tenant_id, session_id, state)
+        return self._store.persist_turn(
+            context.tenant_id,
+            session_id,
+            state,
+            turn_log=turn_log,
+        )
 
     def increment_turn(self, session_id: str) -> SessionContext:
         from app.core.session_manager.supabase_store import SupabaseSessionStore

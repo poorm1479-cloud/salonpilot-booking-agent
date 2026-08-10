@@ -1,0 +1,184 @@
+/* Shared services import sheet — works in onboarding + dashboard */
+
+.sis-root {
+  --sis-bg: var(--sp-surface, #ffffff);
+  --sis-text: var(--sp-text, #1b2836);
+  --sis-sub: var(--sp-muted, #6b7b8a);
+  --sis-accent: var(--sp-accent, var(--ob-accent, #2aabee));
+  --sis-card: var(--sp-bg, #f4f6f8);
+  --sis-border: var(--sp-border, #d0d8e0);
+  --sis-backdrop: rgba(14, 22, 33, 0.48);
+
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.ob-root .sis-root {
+  --sis-bg: var(--ob-bg);
+  --sis-text: var(--ob-text);
+  --sis-sub: var(--ob-sub);
+  --sis-accent: var(--ob-accent);
+  --sis-card: var(--ob-card-bg);
+  --sis-border: var(--ob-input-border);
+  --sis-backdrop: rgba(0, 0, 0, 0.48);
+}
+
+html[data-scheme="dark"] .sis-root {
+  --sis-backdrop: rgba(0, 0, 0, 0.55);
+}
+
+.sis-backdrop {
+  position: absolute;
+  inset: 0;
+  border: none;
+  padding: 0;
+  background: var(--sis-backdrop);
+  cursor: pointer;
+}
+
+.sis-sheet {
+  position: relative;
+  width: min(100%, 420px);
+  max-height: min(78svh, 560px);
+  overflow: auto;
+  border-radius: 20px 20px 0 0;
+  background: var(--sis-bg);
+  color: var(--sis-text);
+  padding: 10px 20px max(20px, env(safe-area-inset-bottom));
+  box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.28);
+  animation: sis-up 0.22s ease-out;
+}
+
+.sis-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--sis-border);
+  margin: 2px auto 12px;
+}
+
+.sis-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.sis-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.sis-close {
+  border: none;
+  background: none;
+  color: var(--sis-accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  padding: 4px 0;
+}
+
+.sis-soon {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sis-accent) 14%, transparent);
+  color: var(--sis-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.sis-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sis-option {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  border: 1.5px solid var(--sis-border);
+  border-radius: 14px;
+  background: var(--sis-card);
+  color: inherit;
+  padding: 14px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.sis-option:hover {
+  border-color: var(--sis-accent);
+}
+
+.sis-option-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--sis-accent) 16%, transparent);
+  color: var(--sis-accent);
+}
+
+.sis-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sis-option-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sis-option-body {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--sis-sub);
+}
+
+.sis-option-chevron {
+  color: var(--sis-sub);
+  flex-shrink: 0;
+}
+
+.sis-soon-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sis-sub) 18%, transparent);
+  color: var(--sis-sub);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+@keyframes sis-up {
+  from {
+    opacity: 0.6;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

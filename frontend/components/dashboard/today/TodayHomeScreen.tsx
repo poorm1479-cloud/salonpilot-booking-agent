@@ -410,7 +410,7 @@ export function TodayHomeScreen() {
           <p>{dateLabel}</p>
         </div>
         <div className="sp-today-home-actions">
-          <ColorModeToggle className="sp-today-home-icon-btn" />
+          <ColorModeToggle />
           <button
             type="button"
             className="sp-today-home-icon-btn"

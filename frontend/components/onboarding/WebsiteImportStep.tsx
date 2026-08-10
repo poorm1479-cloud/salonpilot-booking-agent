@@ -28,7 +28,7 @@ export function WebsiteImportStep({
 
   return (
     <form className="ob-screen" onSubmit={handleSubmit}>
-      <OnboardingStepHeader stepIndex={0} onSkip={onSkip} busy={busy} />
+      <OnboardingStepHeader stepIndex={0} busy={busy} />
 
       <h2 className="ob-title">Your website</h2>
       <p className="ob-sub">
@@ -63,6 +63,16 @@ export function WebsiteImportStep({
       >
         Import my info
       </button>
+      <button
+        type="button"
+        className="ob-btn-secondary"
+        style={{ marginTop: 10 }}
+        disabled={busy}
+        onClick={onSkip}
+      >
+        Enter details manually
+      </button>
+      <div className="ob-bottom-space" />
     </form>
   );
 }

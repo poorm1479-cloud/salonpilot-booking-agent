@@ -1,0 +1,77 @@
+@keyframes sp-brand-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes sp-brand-shimmer {
+  0% {
+    stop-color: #1a8cff;
+  }
+  50% {
+    stop-color: #0055dd;
+  }
+  100% {
+    stop-color: #1a8cff;
+  }
+}
+
+@keyframes sp-brand-shimmer2 {
+  0% {
+    stop-color: #66bbff;
+  }
+  50% {
+    stop-color: #0088ff;
+  }
+  100% {
+    stop-color: #66bbff;
+  }
+}
+
+@keyframes sp-brand-pulse {
+  0%,
+  100% {
+    r: 7;
+    opacity: 1;
+  }
+  50% {
+    r: 9;
+    opacity: 0.7;
+  }
+}
+
+@keyframes sp-brand-glow-ring {
+  0%,
+  100% {
+    opacity: 0.15;
+    r: 32;
+  }
+  50% {
+    opacity: 0.4;
+    r: 36;
+  }
+}
+
+.sp-brand-logo.is-animated {
+  animation: sp-brand-float 3s ease-in-out infinite;
+}
+
+.sp-brand-logo.is-animated .sp-brand-pivot {
+  animation: sp-brand-pulse 2.2s ease-in-out infinite;
+}
+
+.sp-brand-logo.is-animated .sp-brand-glow {
+  animation: sp-brand-glow-ring 2.2s ease-in-out infinite;
+}
+
+.sp-brand-logo.is-animated .sp-brand-grad-a {
+  animation: sp-brand-shimmer2 3s ease-in-out infinite;
+}
+
+.sp-brand-logo.is-animated .sp-brand-grad-b {
+  animation: sp-brand-shimmer 3s ease-in-out infinite;
+}

@@ -1,0 +1,119 @@
+/* Decorative sun/moon scheme control — no button chrome. */
+
+button.sp-scheme-icon-toggle {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--lp-sub, var(--as-sub, var(--ob-sub, var(--bk-sub, var(--sp-muted, #6b7b8a)))));
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.3s ease;
+}
+
+button.sp-scheme-icon-toggle:hover,
+button.sp-scheme-icon-toggle:focus,
+button.sp-scheme-icon-toggle:focus-visible,
+button.sp-scheme-icon-toggle:active {
+  outline: none;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sp-scheme-icon {
+  display: block;
+  width: 26px;
+  height: 26px;
+  transition: transform 0.25s ease;
+}
+
+.sp-scheme-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.sp-scheme-sun-core {
+  fill: currentColor;
+  transform-origin: 12px 12px;
+  transition:
+    transform 0.45s cubic-bezier(0.22, 0.68, 0, 1.1),
+    opacity 0.35s ease;
+}
+
+.sp-scheme-sun-rays {
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  fill: none;
+  transform-origin: 12px 12px;
+  transition:
+    opacity 0.35s ease,
+    transform 0.45s cubic-bezier(0.22, 0.68, 0, 1.1);
+}
+
+.sp-scheme-moon-path {
+  fill: currentColor;
+  transform-origin: 12px 12px;
+  opacity: 0;
+  transform: rotate(90deg) scale(0.4);
+  transition:
+    opacity 0.35s ease,
+    transform 0.45s cubic-bezier(0.22, 0.68, 0, 1.1);
+}
+
+/* Light: sun */
+button.sp-scheme-icon-toggle.is-light {
+  color: #c9a227;
+}
+
+button.sp-scheme-icon-toggle.is-light .sp-scheme-sun-core {
+  opacity: 1;
+  transform: scale(1);
+}
+
+button.sp-scheme-icon-toggle.is-light .sp-scheme-sun-rays {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+button.sp-scheme-icon-toggle.is-light .sp-scheme-moon-path {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.35);
+}
+
+/* Dark: moon */
+button.sp-scheme-icon-toggle.is-dark {
+  color: #d7e3f0;
+}
+
+button.sp-scheme-icon-toggle.is-dark .sp-scheme-sun-core {
+  opacity: 0;
+  transform: scale(0.35);
+}
+
+button.sp-scheme-icon-toggle.is-dark .sp-scheme-sun-rays {
+  opacity: 0;
+  transform: rotate(45deg) scale(0.4);
+}
+
+button.sp-scheme-icon-toggle.is-dark .sp-scheme-moon-path {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+
+button.sp-scheme-icon-toggle:hover .sp-scheme-icon {
+  transform: scale(1.06);
+}
+
+button.sp-scheme-icon-toggle:active .sp-scheme-icon {
+  transform: scale(0.94);
+}

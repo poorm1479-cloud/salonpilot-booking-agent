@@ -25,6 +25,10 @@ export const metadata: Metadata = {
   title: "SalonPilot — Built for Solo Stylists",
   description:
     "Everything your chair needs. Simple and affordable booking for solo stylists — $19/month.",
+  icons: {
+    icon: [{ url: "/brand/favicon.svg", type: "image/svg+xml" }],
+    apple: [{ url: "/brand/sp-logo.png", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({
@@ -37,7 +41,7 @@ export default function RootLayout({
       lang="en"
       data-theme={DEFAULT_THEME}
       data-color-mode={DEFAULT_COLOR_MODE}
-      data-scheme="dark"
+      data-scheme="light"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >

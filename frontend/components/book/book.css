@@ -90,21 +90,9 @@ html.bk-page body {
 
 .bk-theme-toggle {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 8px;
+  right: 8px;
   z-index: 51;
-  width: 34px;
-  height: 34px;
-  border-radius: 17px;
-  border: 1px solid var(--bk-border);
-  background: var(--bk-card);
-  color: var(--bk-sub);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  line-height: 1;
 }
 
 .bk-header {

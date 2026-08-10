@@ -4,7 +4,6 @@ type OnboardingStepHeaderProps = {
   /** 0-based index of the current step among the 4 wizard steps */
   stepIndex: 0 | 1 | 2 | 3;
   onBack?: () => void;
-  onSkip?: () => void;
   busy?: boolean;
   backLabel?: string;
 };
@@ -12,7 +11,6 @@ type OnboardingStepHeaderProps = {
 export function OnboardingStepHeader({
   stepIndex,
   onBack,
-  onSkip,
   busy = false,
   backLabel = "←",
 }: OnboardingStepHeaderProps) {
@@ -44,18 +42,7 @@ export function OnboardingStepHeader({
         })}
       </div>
 
-      {onSkip ? (
-        <button
-          type="button"
-          className="ob-skip"
-          disabled={busy}
-          onClick={onSkip}
-        >
-          Skip
-        </button>
-      ) : (
-        <div className="ob-header-spacer" />
-      )}
+      <div className="ob-header-spacer" />
     </div>
   );
 }

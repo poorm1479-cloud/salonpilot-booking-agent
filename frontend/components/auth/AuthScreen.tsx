@@ -3,8 +3,10 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-import { AuthForm, type AuthMode } from "./AuthForm";
+import { SchemeIconToggle } from "@/components/theme/SchemeIconToggle";
 import { getSupabase } from "@/lib/supabase";
+
+import { AuthForm, type AuthMode } from "./AuthForm";
 
 import "./auth-screen.css";
 
@@ -21,7 +23,7 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   const isLogin = mode === "login";
   const switchHref = isLogin ? "/auth/signup" : "/auth/login";
 
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [theme, setTheme] = useState<Theme>("light");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -133,14 +135,11 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
 
   return (
     <div className="as-root" data-theme={theme}>
-      <button
-        type="button"
+      <SchemeIconToggle
         className="as-theme-toggle"
-        onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-        aria-label="Toggle theme"
-      >
-        <span aria-hidden>{theme === "dark" ? "☀" : "☾"}</span>
-      </button>
+        scheme={theme}
+        onToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+      />
 
       <AuthForm
         mode={mode}
@@ -172,7 +171,7 @@ export function AuthScreen({ mode }: AuthScreenProps) {
       fallback={
         <div
           className="as-root"
-          data-theme="dark"
+          data-theme="light"
           style={{
             display: "grid",
             placeItems: "center",

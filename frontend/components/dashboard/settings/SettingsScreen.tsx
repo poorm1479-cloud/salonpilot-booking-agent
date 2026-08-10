@@ -204,7 +204,7 @@ export function SettingsScreen() {
   const [autoConfirmOn, setAutoConfirmOn] = useState(false);
   const [paymentsOn, setPaymentsOn] = useState(false);
   const [depositOn, setDepositOn] = useState(false);
-  const [darkModeOn, setDarkModeOn] = useState(true);
+  const [darkModeOn, setDarkModeOn] = useState(false);
 
   const [hoursSummary, setHoursSummary] = useState("Loading…");
   const [servicesSummary, setServicesSummary] = useState("Loading…");

@@ -51,20 +51,9 @@ body:has(.ob-root) {
 
 .ob-theme-toggle {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  top: 12px;
+  right: 12px;
   z-index: 200;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: none;
-  background: var(--ob-card-bg);
-  color: var(--ob-sub);
-  font-size: 16px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .ob-screen {
@@ -189,6 +178,11 @@ body:has(.ob-root) {
   min-height: 16px;
 }
 
+.ob-bottom-space {
+  flex: 0 0 auto;
+  height: max(40px, calc(20px + env(safe-area-inset-bottom)));
+}
+
 .ob-form-group {
   margin-bottom: 16px;
 }
@@ -259,19 +253,18 @@ body:has(.ob-root) {
   width: 100%;
   padding: 16px;
   border-radius: 28px;
-  border: 1.5px solid var(--ob-input-border);
+  border: none;
   background: var(--ob-card-bg);
   color: var(--ob-text);
   font-size: 16px;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 0.2s, border-color 0.2s;
+  transition: opacity 0.2s;
   font-family: inherit;
 }
 
 .ob-btn-secondary:hover {
-  border-color: var(--ob-accent);
-  opacity: 0.95;
+  opacity: 0.9;
 }
 
 .ob-btn-secondary:disabled {
@@ -778,10 +771,10 @@ body:has(.ob-root) {
   position: sticky;
   bottom: 0;
   margin-top: 0;
-  padding: 12px 0 max(16px, env(safe-area-inset-bottom));
+  padding: 12px 0 max(24px, env(safe-area-inset-bottom));
   background: var(--ob-bg);
-  border-top: 1px solid color-mix(in srgb, var(--ob-input-border) 70%, transparent);
-  box-shadow: 0 -8px 20px color-mix(in srgb, var(--ob-text) 6%, transparent);
+  border-top: none;
+  box-shadow: none;
   z-index: 5;
 }
 

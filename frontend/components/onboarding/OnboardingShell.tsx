@@ -2,6 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 
+import { SchemeIconToggle } from "@/components/theme/SchemeIconToggle";
+
 import "./onboarding-screen.css";
 
 type Theme = "dark" | "light";
@@ -11,18 +13,15 @@ type OnboardingShellProps = {
 };
 
 export function OnboardingShell({ children }: OnboardingShellProps) {
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [theme, setTheme] = useState<Theme>("light");
 
   return (
     <div className="ob-root" data-theme={theme}>
-      <button
-        type="button"
+      <SchemeIconToggle
         className="ob-theme-toggle"
-        onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-        aria-label="Toggle theme"
-      >
-        <span aria-hidden>{theme === "dark" ? "☀" : "☾"}</span>
-      </button>
+        scheme={theme}
+        onToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+      />
       {children}
     </div>
   );

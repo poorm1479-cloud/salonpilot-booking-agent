@@ -16,7 +16,7 @@ export type ColorMode = (typeof COLOR_MODE_IDS)[number];
 export type ResolvedScheme = "light" | "dark";
 
 export const DEFAULT_THEME: ThemeId = "signal-blue";
-export const DEFAULT_COLOR_MODE: ColorMode = "dark";
+export const DEFAULT_COLOR_MODE: ColorMode = "light";
 
 export type ThemeMeta = {
   id: ThemeId;
@@ -196,4 +196,4 @@ export const THEME_BOOTSTRAP_SCRIPT = `(function(){try{var tk=${JSON.stringify(
   DEFAULT_THEME,
 )});r2.setAttribute("data-color-mode",${JSON.stringify(
   DEFAULT_COLOR_MODE,
-)});r2.setAttribute("data-scheme","dark");}})();`;
+)});r2.setAttribute("data-scheme","light");}})();`;

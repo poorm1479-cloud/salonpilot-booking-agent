@@ -17,6 +17,7 @@ import {
   type PublicService,
   type PublicSlot,
 } from "@/lib/public-book-api";
+import { SchemeIconToggle } from "@/components/theme/SchemeIconToggle";
 
 import "./book.css";
 
@@ -393,7 +394,7 @@ function BookAiChat({
 }
 
 export function BookFlow({ page }: { page: PublicBookPage }) {
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [theme, setTheme] = useState<Theme>("light");
   const [step, setStep] = useState<Step>("service");
   const [service, setService] = useState<PublicService | null>(null);
   const [selectedDate, setSelectedDate] = useState(() =>
@@ -600,16 +601,11 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
     <div className="bk-frame" data-theme={theme}>
       <div className="bk-shell">
         <div className="bk-top">
-          <button
-            type="button"
+          <SchemeIconToggle
             className="bk-theme-toggle"
-            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-            aria-label={
-              theme === "dark" ? "Switch to light theme" : "Switch to dark theme"
-            }
-          >
-            <span aria-hidden="true">{theme === "dark" ? "☀" : "☾"}</span>
-          </button>
+            scheme={theme}
+            onToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          />
 
           <header className="bk-header">
             <div className="bk-avatar" aria-hidden="true">

@@ -1,7 +1,11 @@
 "use client";
 
+"use client";
+
 import Link from "next/link";
 import type { FormEvent } from "react";
+
+import { BrandLogoIcon } from "@/components/brand/BrandLogoIcon";
 
 export type AuthMode = "login" | "signup";
 
@@ -21,57 +25,6 @@ type AuthFormProps = {
   onSocialClick: (provider: "google" | "apple") => void;
   onSubmit: () => void;
 };
-
-function ScissorsLogo() {
-  return (
-    <svg viewBox="0 0 40 40" fill="none" aria-hidden>
-      <line
-        x1="16"
-        y1="8"
-        x2="24"
-        y2="24"
-        stroke="white"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-      />
-      <line
-        x1="24"
-        y1="8"
-        x2="16"
-        y2="24"
-        stroke="white"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-      />
-      <circle
-        cx="20"
-        cy="20"
-        r="2"
-        fill="#2AABEE"
-        stroke="white"
-        strokeWidth="1.5"
-      />
-      <ellipse
-        cx="13"
-        cy="29"
-        rx="4"
-        ry="4.5"
-        fill="none"
-        stroke="white"
-        strokeWidth="1.5"
-      />
-      <ellipse
-        cx="27"
-        cy="29"
-        rx="4"
-        ry="4.5"
-        fill="none"
-        stroke="white"
-        strokeWidth="1.5"
-      />
-    </svg>
-  );
-}
 
 function GoogleIcon() {
   return (
@@ -134,7 +87,7 @@ export function AuthForm({
     <form className="as-screen" onSubmit={handleSubmit}>
       <div className="as-logo-area">
         <div className="as-logo-icon">
-          <ScissorsLogo />
+          <BrandLogoIcon />
         </div>
         <h1>{isLogin ? "Welcome back" : "Create your account"}</h1>
         <p>

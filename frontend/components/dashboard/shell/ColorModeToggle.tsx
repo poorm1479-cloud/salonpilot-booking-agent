@@ -1,8 +1,8 @@
 "use client";
 
-import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { SchemeIconToggle } from "@/components/theme/SchemeIconToggle";
 import {
   APPEARANCE_CHANGE_EVENT,
   applyColorMode,
@@ -28,29 +28,16 @@ export function ColorModeToggle({ className }: ColorModeToggleProps) {
   }, []);
 
   function handleToggle() {
-    const next = resolveScheme(getStoredColorMode()) === "dark" ? "light" : "dark";
+    const next =
+      resolveScheme(getStoredColorMode()) === "dark" ? "light" : "dark";
     applyColorMode(next);
   }
 
-  const isDark = scheme === "dark";
-
   return (
-    <button
-      type="button"
-      className={
-        className
-          ? `sp-scheme-toggle ${className}`
-          : "sp-scheme-toggle"
-      }
-      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-      title={isDark ? "Light mode" : "Dark mode"}
-      onClick={handleToggle}
-    >
-      {isDark ? (
-        <Sun size={18} strokeWidth={2} aria-hidden />
-      ) : (
-        <Moon size={18} strokeWidth={2} aria-hidden />
-      )}
-    </button>
+    <SchemeIconToggle
+      scheme={scheme}
+      onToggle={handleToggle}
+      className={className}
+    />
   );
 }

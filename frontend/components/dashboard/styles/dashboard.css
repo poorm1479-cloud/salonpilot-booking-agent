@@ -218,8 +218,7 @@
 }
 
 .sp-today-home-icon-btn,
-a.sp-today-home-icon-btn,
-button.sp-today-home-icon-btn.sp-scheme-toggle {
+a.sp-today-home-icon-btn {
   position: relative;
   width: 38px;
   height: 38px;
@@ -237,8 +236,7 @@ button.sp-today-home-icon-btn.sp-scheme-toggle {
 }
 
 .sp-today-home-icon-btn:hover,
-a.sp-today-home-icon-btn:hover,
-button.sp-today-home-icon-btn.sp-scheme-toggle:hover {
+a.sp-today-home-icon-btn:hover {
   color: var(--sp-text);
   background: color-mix(in srgb, var(--sp-bg) 70%, var(--sp-border));
   border-color: transparent;
@@ -692,26 +690,8 @@ button.sp-today-home-icon-btn.sp-scheme-toggle:hover {
 }
 
 .sp-scheme-toggle {
+  /* legacy class kept for compatibility; chrome removed in favor of SchemeIconToggle */
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid var(--sp-border);
-  border-radius: 10px;
-  background: var(--sp-surface);
-  color: var(--sp-text);
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
-}
-
-.sp-scheme-toggle:hover {
-  background: var(--sp-accent-soft);
-  border-color: color-mix(in srgb, var(--sp-accent) 40%, var(--sp-border));
-  color: var(--sp-accent-800);
 }
 
 .sp-muted {

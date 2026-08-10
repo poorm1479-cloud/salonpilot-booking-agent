@@ -8,11 +8,11 @@
   height: 56px;
   border: none;
   border-radius: 999px;
-  background: linear-gradient(135deg, #7c6ff0, #2aabee);
-  color: #fff;
+  background: var(--sp-accent);
+  color: var(--sp-on-accent);
   display: grid;
   place-items: center;
-  box-shadow: 0 12px 28px rgba(124, 111, 240, 0.38);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--sp-accent) 38%, transparent);
   cursor: pointer;
   z-index: 30;
   transition: transform 0.2s ease;
@@ -29,7 +29,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.5);
+  background: color-mix(in srgb, var(--sp-ink) 45%, transparent);
   animation: sp-agent-fade-in 0.18s ease-out;
 }
 
@@ -39,10 +39,12 @@
   max-height: 78dvh;
   display: flex;
   flex-direction: column;
-  background: #1a2030;
-  color: #f3f5f8;
+  background: var(--sp-surface);
+  color: var(--sp-text);
   border-radius: 20px 20px 0 0;
-  box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--sp-border);
+  border-bottom: none;
+  box-shadow: 0 -16px 40px color-mix(in srgb, var(--sp-ink) 18%, transparent);
   animation: sp-agent-sheet-up 0.28s ease-out;
 }
 
@@ -51,14 +53,14 @@
   align-items: center;
   gap: 10px;
   padding: 16px 18px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--sp-border);
 }
 
 .sp-agent-avatar,
 .sp-agent-msg-avatar {
   border-radius: 50%;
-  background: linear-gradient(135deg, #7c6ff0, #2aabee);
-  color: #fff;
+  background: var(--sp-accent);
+  color: var(--sp-on-accent);
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -77,6 +79,7 @@
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  color: var(--sp-text);
 }
 
 .sp-agent-header-sub {
@@ -86,15 +89,15 @@
   margin-top: 2px;
   font-size: 12px;
   font-weight: 500;
-  color: #34d399;
+  color: var(--sp-success-text);
 }
 
 .sp-agent-online-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
+  background: var(--sp-success);
+  box-shadow: 0 0 0 3px var(--sp-success-soft);
 }
 
 .sp-agent-close {
@@ -104,15 +107,15 @@
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: #9aa3b2;
+  color: var(--sp-muted);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
 .sp-agent-close:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #f3f5f8;
+  background: color-mix(in srgb, var(--sp-border) 70%, transparent);
+  color: var(--sp-text);
 }
 
 .sp-agent-messages {
@@ -122,6 +125,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  background: var(--sp-bg);
 }
 
 .sp-agent-msg {
@@ -150,13 +154,15 @@
 }
 
 .sp-agent-msg-bot .sp-agent-msg-bubble {
-  background: #262d3d;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-border);
+  color: var(--sp-text);
   border-bottom-left-radius: 4px;
 }
 
 .sp-agent-msg-user .sp-agent-msg-bubble {
-  background: #3b82f6;
-  color: #fff;
+  background: var(--sp-accent);
+  color: var(--sp-on-accent);
   border-bottom-right-radius: 4px;
 }
 
@@ -164,7 +170,8 @@
   display: flex;
   gap: 4px;
   padding: 12px 14px;
-  background: #262d3d;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-border);
   border-radius: 16px;
   border-bottom-left-radius: 4px;
 }
@@ -173,7 +180,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #8b95a7;
+  background: var(--sp-muted);
   animation: sp-agent-typing 1.2s infinite ease-in-out;
 }
 
@@ -191,6 +198,7 @@
   padding: 0 18px 12px;
   overflow-x: auto;
   scrollbar-width: none;
+  background: var(--sp-bg);
 }
 
 .sp-agent-chips::-webkit-scrollbar {
@@ -204,9 +212,9 @@
   gap: 6px;
   padding: 8px 12px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #262d3d;
-  color: #f3f5f8;
+  border: 1px solid var(--sp-border);
+  background: var(--sp-surface);
+  color: var(--sp-text);
   font-size: 12px;
   font-weight: 500;
   font-family: inherit;
@@ -215,8 +223,9 @@
 }
 
 .sp-agent-chip:hover:not(:disabled) {
-  border-color: rgba(59, 130, 246, 0.55);
-  color: #dbeafe;
+  border-color: color-mix(in srgb, var(--sp-accent) 55%, var(--sp-border));
+  color: var(--sp-accent-800);
+  background: var(--sp-accent-soft);
 }
 
 .sp-agent-chip:disabled {
@@ -226,14 +235,15 @@
 
 .sp-agent-chip-icon {
   display: inline-flex;
-  color: #d1d5db;
+  color: var(--sp-muted);
 }
 
 .sp-agent-input-row {
   display: flex;
   gap: 8px;
   padding: 12px 18px calc(16px + env(safe-area-inset-bottom));
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--sp-border);
+  background: var(--sp-surface);
 }
 
 .sp-agent-input {
@@ -241,20 +251,20 @@
   min-width: 0;
   padding: 12px 16px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #121826;
-  color: #f3f5f8;
+  border: 1px solid var(--sp-border);
+  background: var(--sp-bg);
+  color: var(--sp-text);
   font-size: 14px;
   font-family: inherit;
   outline: none;
 }
 
 .sp-agent-input::placeholder {
-  color: #7b8496;
+  color: var(--sp-muted);
 }
 
 .sp-agent-input:focus {
-  border-color: rgba(59, 130, 246, 0.7);
+  border-color: color-mix(in srgb, var(--sp-accent) 70%, var(--sp-border));
 }
 
 .sp-agent-input:disabled {
@@ -266,8 +276,8 @@
   height: 44px;
   border: none;
   border-radius: 999px;
-  background: #60a5fa;
-  color: #fff;
+  background: var(--sp-accent);
+  color: var(--sp-on-accent);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -275,7 +285,7 @@
 }
 
 .sp-agent-send:hover:not(:disabled) {
-  background: #3b82f6;
+  background: var(--sp-accent-700);
 }
 
 .sp-agent-send:disabled {
@@ -324,7 +334,7 @@
     align-items: flex-end;
     justify-content: flex-end;
     padding: 24px;
-    background: rgba(0, 0, 0, 0.35);
+    background: color-mix(in srgb, var(--sp-ink) 32%, transparent);
   }
 
   .sp-agent-sheet {
@@ -332,7 +342,8 @@
     height: min(640px, calc(100dvh - 48px));
     max-height: calc(100dvh - 48px);
     border-radius: 20px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    border-bottom: 1px solid var(--sp-border);
+    box-shadow: 0 24px 60px color-mix(in srgb, var(--sp-ink) 22%, transparent);
   }
 }
 

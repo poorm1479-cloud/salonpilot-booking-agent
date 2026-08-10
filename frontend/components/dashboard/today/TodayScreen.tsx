@@ -9,7 +9,6 @@ import {
   type BookingAddPrefill,
 } from "@/components/dashboard/today/BookingAddSheet";
 import { BookingFab } from "@/components/dashboard/today/BookingFab";
-import { CalendarMonthNav } from "@/components/dashboard/today/CalendarMonthNav";
 import { DateHeader } from "@/components/dashboard/today/DateHeader";
 import { MonthView } from "@/components/dashboard/today/MonthView";
 import { ThreeDayView } from "@/components/dashboard/today/ThreeDayView";
@@ -635,11 +634,12 @@ export function TodayScreen() {
   return (
     <div className="sp-screen sp-screen-today">
       <div className="sp-today-sticky">
-        <DateHeader isToday={isToday} onJumpToday={jumpToday} />
-        <CalendarMonthNav
-          label={navLabel}
-          onPrev={navPrev}
-          onNext={navNext}
+        <DateHeader
+          isToday={isToday}
+          onJumpToday={jumpToday}
+          monthLabel={navLabel}
+          onPrevMonth={navPrev}
+          onNextMonth={navNext}
         />
         <ViewToggle value={viewMode} onChange={handleViewChange} />
         {viewMode === "day" ? (

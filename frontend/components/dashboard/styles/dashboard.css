@@ -725,12 +725,21 @@ a.sp-today-home-icon-btn:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 4px;
+}
+
+.sp-today-header-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
 }
 
 .sp-today-title {
   margin: 0;
+  flex-shrink: 0;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.03em;
@@ -772,16 +781,17 @@ a.sp-today-home-icon-btn:hover {
 }
 
 .sp-cal-month-nav {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 2px 0 10px;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 0;
+  flex-shrink: 0;
 }
 
 .sp-cal-month-nav-btn {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border: none;
   border-radius: 10px;
   background: transparent;
@@ -789,6 +799,7 @@ a.sp-today-home-icon-btn:hover {
   display: grid;
   place-items: center;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .sp-cal-month-nav-btn:hover {
@@ -798,10 +809,29 @@ a.sp-today-home-icon-btn:hover {
 
 .sp-cal-month-label {
   margin: 0;
-  min-width: 160px;
+  padding: 0 2px;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
   text-align: center;
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sp-muted);
+  letter-spacing: -0.01em;
+}
+
+@media (max-width: 380px) {
+  .sp-today-title {
+    font-size: 18px;
+  }
+
+  .sp-cal-month-label {
+    font-size: 13px;
+  }
+
+  .sp-today-jump {
+    padding: 0 10px;
+  }
 }
 
 .sp-view-toggle {

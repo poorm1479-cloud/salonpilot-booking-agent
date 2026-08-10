@@ -1,9 +1,9 @@
 # Used when Railway Root Directory = frontend.
-# Prefer repo-root Dockerfile.web (Root Directory empty) when possible.
 
 [build]
 builder = "NIXPACKS"
-buildCommand = "npm ci && npm run build"
+# Nixpacks already installs deps — do not run `npm ci` again (causes EBUSY on caches).
+buildCommand = "npm run build"
 
 [deploy]
 startCommand = "npm run start -- --port $PORT"

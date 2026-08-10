@@ -145,7 +145,7 @@ export default function DebugPage() {
     event.preventDefault();
     const trimmed = tenantInput.trim();
     if (!trimmed) {
-      setErrorMessage("Enter a tenant_id (UUID from /signup or Supabase).");
+      setErrorMessage("Enter a tenant_id (UUID from /signup-console or Supabase).");
       return;
     }
     setErrorMessage(null);
@@ -259,13 +259,13 @@ export default function DebugPage() {
         </header>
         <div className="px-4 py-6">
           <p className="text-sm text-neutral-700 dark:text-neutral-300">
-            Please sign in on the /signup page to use the debug console.
+            Please sign in on the /auth/login page to use the debug console.
           </p>
           <Link
             className="mt-4 inline-block rounded border border-neutral-500 bg-neutral-800 px-4 py-2 text-sm font-medium text-white"
-            href="/signup"
+            href="/auth/login"
           >
-            Go to signup
+            Go to sign in
           </Link>
         </div>
       </div>

@@ -308,8 +308,8 @@ export default function OnboardingReviewPage() {
       <main className="mx-auto max-w-3xl p-6 text-sm">
         <p>No onboarding tenant found. Please complete signup first.</p>
         <p className="mt-2">
-          <Link className="underline" href="/signup">
-            Go to signup
+          <Link className="underline" href="/signup-console">
+            Go to signup console
           </Link>
         </p>
       </main>
@@ -326,8 +326,8 @@ export default function OnboardingReviewPage() {
         {missingAuth ? (
           <p className="mt-2 text-amber-800">
             Sign in on{" "}
-            <Link className="underline" href="/signup">
-              /signup
+            <Link className="underline" href="/auth/login">
+              /auth/login
             </Link>{" "}
             before saving.
           </p>

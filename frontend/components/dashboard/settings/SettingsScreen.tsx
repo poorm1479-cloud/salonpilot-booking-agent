@@ -1,21 +1,34 @@
 "use client";
 
 import {
+  AlarmClock,
+  Ban,
+  BarChart3,
   Bell,
-  CircleUserRound,
-  Clock,
+  CalendarDays,
+  Cake,
+  CheckCircle2,
+  CircleHelp,
+  Clock3,
   CreditCard,
-  Layers,
-  LogOut,
+  Ghost,
+  Globe,
+  Home,
+  Camera,
+  Link2,
+  Lock,
+  Mail,
   MessageCircle,
-  MessageSquare,
-  MessageSquareText,
-  Receipt,
-  ShieldBan,
-  Wrench,
+  Moon,
+  QrCode,
+  Scissors,
+  Smartphone,
+  Timer,
+  Upload,
+  Wallet,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
@@ -28,23 +41,45 @@ import {
   hoursFromBusinessHoursPayload,
   summarizeBusinessHours,
 } from "@/lib/onboarding-hours";
-import { summarizeServices } from "@/lib/onboarding-services";
+import { getTenantBookLink } from "@/lib/signup-api";
 import { getSupabase } from "@/lib/supabase";
+import {
+  APPEARANCE_CHANGE_EVENT,
+  applyColorMode,
+  getStoredColorMode,
+  resolveScheme,
+} from "@/lib/theme";
 
-type SettingsRowBase = {
+type IconTone =
+  | "accent"
+  | "success"
+  | "warning"
+  | "danger"
+  | "purple"
+  | "indigo"
+  | "pink"
+  | "yellow";
+
+type SettingsIconType = typeof Bell;
+
+type NavRow = {
   id: string;
-  label: string;
-  subtitle: ReactNode;
-  icon: typeof Wrench;
-};
-
-type NavRow = SettingsRowBase & {
   kind: "nav";
+  label: string;
+  subtitle?: string;
+  icon: SettingsIconType;
+  tone: IconTone;
+  value?: string;
   onClick?: () => void;
 };
 
-type ToggleRow = SettingsRowBase & {
+type ToggleRow = {
+  id: string;
   kind: "toggle";
+  label: string;
+  subtitle?: string;
+  icon: SettingsIconType;
+  tone: IconTone;
   checked: boolean;
   onChange: (next: boolean) => void;
 };
@@ -52,31 +87,140 @@ type ToggleRow = SettingsRowBase & {
 type SettingsRow = NavRow | ToggleRow;
 
 type SettingsSection = {
-  title?: string;
+  title: string;
   rows: SettingsRow[];
 };
 
-function SettingsIcon({ icon: Icon }: { icon: typeof Wrench }) {
+const TONE_STYLE: Record<IconTone, CSSProperties> = {
+  accent: { background: "rgba(42, 171, 238, 0.12)", color: "#2AABEE" },
+  success: { background: "rgba(52, 199, 89, 0.12)", color: "#34C759" },
+  warning: { background: "rgba(255, 159, 10, 0.12)", color: "#FF9F0A" },
+  danger: { background: "rgba(255, 59, 48, 0.12)", color: "#FF3B30" },
+  purple: { background: "rgba(175, 82, 222, 0.12)", color: "#AF52DE" },
+  indigo: { background: "rgba(99, 102, 241, 0.12)", color: "#6366F1" },
+  pink: { background: "rgba(255, 107, 107, 0.12)", color: "#FF6B6B" },
+  yellow: { background: "rgba(255, 214, 10, 0.12)", color: "#E6C200" },
+};
+
+function planLabel(plan: string | null | undefined): string {
+  if (plan === "pro") {
+    return "Pro · $19/mo";
+  }
+  if (plan === "salon") {
+    return "Salon · Custom";
+  }
+  return "Free";
+}
+
+function planSubtitle(plan: string | null | undefined): string {
+  if (plan === "pro") {
+    return "Pro plan · $19/month";
+  }
+  if (plan === "salon") {
+    return "Salon plan";
+  }
+  return "Free plan";
+}
+
+function displayBookUrl(url: string): string {
+  return url.replace(/^https?:\/\//, "");
+}
+
+function SettingsIcon({
+  icon: Icon,
+  tone,
+}: {
+  icon: SettingsIconType;
+  tone: IconTone;
+}) {
   return (
-    <span className="sp-settings-icon" aria-hidden>
-      <Icon size={18} strokeWidth={1.75} />
+    <span className="sp-settings-icon" style={TONE_STYLE[tone]} aria-hidden>
+      <Icon size={17} strokeWidth={1.85} />
     </span>
+  );
+}
+
+function SettingsRowView({ row }: { row: SettingsRow }) {
+  const body = (
+    <>
+      <SettingsIcon icon={row.icon} tone={row.tone} />
+      <span className="sp-settings-copy">
+        <span className="sp-settings-label">{row.label}</span>
+        {row.subtitle ? (
+          <span className="sp-settings-sub">{row.subtitle}</span>
+        ) : null}
+      </span>
+    </>
+  );
+
+  if (row.kind === "toggle") {
+    return (
+      <div className="sp-settings-row">
+        {body}
+        <button
+          type="button"
+          className={row.checked ? "sp-toggle is-on" : "sp-toggle"}
+          role="switch"
+          aria-checked={row.checked}
+          aria-label={row.label}
+          onClick={() => row.onChange(!row.checked)}
+        >
+          <span className="sp-toggle-knob" aria-hidden />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="sp-settings-row"
+      onClick={row.onClick}
+      disabled={!row.onClick}
+    >
+      {body}
+      {row.value ? (
+        <span className="sp-settings-value">{row.value}</span>
+      ) : null}
+      {row.onClick ? (
+        <span className="sp-chevron" aria-hidden>
+          ›
+        </span>
+      ) : null}
+    </button>
   );
 }
 
 export function SettingsScreen() {
   const router = useRouter();
   const supabase = getSupabase();
-  const { displayName, profile, session } = useDashboard();
+  const { displayName, initials, profile, session } = useDashboard();
+
   const [pushOn, setPushOn] = useState(true);
-  const [chatOn, setChatOn] = useState(true);
+  const [smsOn, setSmsOn] = useState(true);
+  const [emailOn, setEmailOn] = useState(true);
+  const [birthdayOn, setBirthdayOn] = useState(true);
+  const [inactiveOn, setInactiveOn] = useState(true);
+  const [autoConfirmOn, setAutoConfirmOn] = useState(false);
+  const [paymentsOn, setPaymentsOn] = useState(false);
+  const [depositOn, setDepositOn] = useState(false);
+  const [darkModeOn, setDarkModeOn] = useState(true);
+
   const [hoursSummary, setHoursSummary] = useState("Loading…");
   const [servicesSummary, setServicesSummary] = useState("Loading…");
+  const [bookUrl, setBookUrl] = useState("");
+  const [copied, setCopied] = useState(false);
 
   const email = session.user.email ?? null;
-  const usernameLabel = profile.username?.trim()
-    ? `@${profile.username.trim()}`
-    : null;
+
+  useEffect(() => {
+    const sync = () => {
+      setDarkModeOn(resolveScheme(getStoredColorMode()) === "dark");
+    };
+    sync();
+    window.addEventListener(APPEARANCE_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(APPEARANCE_CHANGE_EVENT, sync);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,19 +240,43 @@ export function SettingsScreen() {
           }
           return;
         }
-        const [ctx, services] = await Promise.all([
+
+        const {
+          data: { session: activeSession },
+        } = await supabase.auth.getSession();
+
+        const [ctx, services, link] = await Promise.all([
           getTenantCalendarContext(supabase, tenantId),
           listSettingsServices(supabase, tenantId),
+          activeSession?.access_token
+            ? getTenantBookLink(tenantId, activeSession.access_token).catch(
+                () => null,
+              )
+            : Promise.resolve(null),
         ]);
+
         if (cancelled) {
           return;
         }
+
         setHoursSummary(
           summarizeBusinessHours(
             hoursFromBusinessHoursPayload(ctx.businessHours),
           ),
         );
-        setServicesSummary(summarizeServices(services));
+
+        const count = services.length;
+        setServicesSummary(
+          count === 0
+            ? "No services yet"
+            : `${count} service${count === 1 ? "" : "s"} configured`,
+        );
+
+        if (link?.public_slug) {
+          const origin =
+            typeof window !== "undefined" ? window.location.origin : "";
+          setBookUrl(`${origin}/book/${link.public_slug}`);
+        }
       } catch {
         if (!cancelled) {
           setHoursSummary("Couldn’t load");
@@ -130,16 +298,71 @@ export function SettingsScreen() {
     router.replace("/auth/login");
   }
 
+  async function handleCopyLink() {
+    if (!bookUrl) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(bookUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  function handleShareSms() {
+    if (!bookUrl) {
+      return;
+    }
+    const body = encodeURIComponent(`Book with me: ${bookUrl}`);
+    window.location.href = `sms:?&body=${body}`;
+  }
+
+  async function handleShareNative() {
+    if (!bookUrl) {
+      return;
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: "Book with me",
+          text: "Book your next appointment",
+          url: bookUrl,
+        });
+        return;
+      } catch {
+        // Fall through to copy.
+      }
+    }
+    await handleCopyLink();
+  }
+
+  function handleDarkModeToggle() {
+    const next = darkModeOn ? "light" : "dark";
+    applyColorMode(next);
+  }
+
   const sections: SettingsSection[] = [
     {
       title: "Business",
       rows: [
         {
+          id: "business-info",
+          kind: "nav",
+          label: "Business Info",
+          subtitle: "Name, address, phone, website",
+          icon: Home,
+          tone: "accent",
+          onClick: () => router.push("/dashboard/book-link"),
+        },
+        {
           id: "hours",
           kind: "nav",
           label: "Business Hours",
           subtitle: hoursSummary,
-          icon: Clock,
+          icon: Clock3,
+          tone: "success",
           onClick: () => router.push("/dashboard/settings/hours"),
         },
         {
@@ -147,16 +370,9 @@ export function SettingsScreen() {
           kind: "nav",
           label: "Services",
           subtitle: servicesSummary,
-          icon: Wrench,
+          icon: Scissors,
+          tone: "purple",
           onClick: () => router.push("/dashboard/settings/services"),
-        },
-        {
-          id: "booking-page",
-          kind: "nav",
-          label: "Booking Page",
-          subtitle: "Name, photo, description",
-          icon: Layers,
-          onClick: () => router.push("/dashboard/book-link"),
         },
       ],
     },
@@ -164,60 +380,163 @@ export function SettingsScreen() {
       title: "Notifications",
       rows: [
         {
-          id: "sms",
-          kind: "nav",
-          label: "SMS Reminders",
-          subtitle: "Coming soon",
-          icon: MessageSquare,
-        },
-        {
           id: "push",
           kind: "toggle",
           label: "Push Notifications",
-          subtitle: "New bookings & changes",
+          subtitle: "New bookings, reminders",
           icon: Bell,
+          tone: "warning",
           checked: pushOn,
           onChange: setPushOn,
         },
-      ],
-    },
-    {
-      title: "Policies",
-      rows: [
         {
-          id: "noshow",
-          kind: "nav",
-          label: "No-show Policy",
-          subtitle: "Coming soon",
-          icon: ShieldBan,
-        },
-        {
-          id: "stripe",
-          kind: "nav",
-          label: "Stripe Connect",
-          subtitle: "Coming soon",
-          icon: CreditCard,
-        },
-      ],
-    },
-    {
-      title: "AI chat",
-      rows: [
-        {
-          id: "welcome",
-          kind: "nav",
-          label: "Welcome Message",
-          subtitle: "Coming soon",
-          icon: MessageSquareText,
-        },
-        {
-          id: "chat",
+          id: "sms",
           kind: "toggle",
-          label: "Chat Booking",
-          subtitle: "AI assistant on booking page",
+          label: "SMS Reminders",
+          subtitle: "Auto-send to clients before appointments",
           icon: MessageCircle,
-          checked: chatOn,
-          onChange: setChatOn,
+          tone: "accent",
+          checked: smsOn,
+          onChange: setSmsOn,
+        },
+        {
+          id: "reminder-timing",
+          kind: "nav",
+          label: "Reminder Timing",
+          subtitle: "When to send reminders",
+          icon: AlarmClock,
+          tone: "success",
+          value: "24h before",
+        },
+        {
+          id: "email",
+          kind: "toggle",
+          label: "Email Confirmations",
+          subtitle: "Send booking confirmation emails",
+          icon: Mail,
+          tone: "pink",
+          checked: emailOn,
+          onChange: setEmailOn,
+        },
+        {
+          id: "birthday",
+          kind: "toggle",
+          label: "Birthday Alerts",
+          subtitle: "Get notified about upcoming birthdays",
+          icon: Cake,
+          tone: "yellow",
+          checked: birthdayOn,
+          onChange: setBirthdayOn,
+        },
+        {
+          id: "inactive",
+          kind: "toggle",
+          label: "Inactive Client Alerts",
+          subtitle: "Flag clients with no visit in 30+ days",
+          icon: Ghost,
+          tone: "pink",
+          checked: inactiveOn,
+          onChange: setInactiveOn,
+        },
+      ],
+    },
+    {
+      title: "Booking",
+      rows: [
+        {
+          id: "buffer",
+          kind: "nav",
+          label: "Buffer Time",
+          subtitle: "Gap between appointments",
+          icon: Timer,
+          tone: "accent",
+          value: "15 min",
+        },
+        {
+          id: "advance",
+          kind: "nav",
+          label: "Advance Booking",
+          subtitle: "How far ahead clients can book",
+          icon: CalendarDays,
+          tone: "purple",
+          value: "30 days",
+        },
+        {
+          id: "auto-confirm",
+          kind: "toggle",
+          label: "Auto-confirm Bookings",
+          subtitle: "Skip manual approval",
+          icon: CheckCircle2,
+          tone: "success",
+          checked: autoConfirmOn,
+          onChange: setAutoConfirmOn,
+        },
+        {
+          id: "cancel-policy",
+          kind: "nav",
+          label: "Cancellation Policy",
+          subtitle: "Minimum notice period",
+          icon: Ban,
+          tone: "danger",
+          value: "24 hours",
+        },
+      ],
+    },
+    {
+      title: "Payments (Optional)",
+      rows: [
+        {
+          id: "accept-payments",
+          kind: "toggle",
+          label: "Accept Payments",
+          subtitle: "Collect deposits or full payment online",
+          icon: CreditCard,
+          tone: "success",
+          checked: paymentsOn,
+          onChange: setPaymentsOn,
+        },
+        {
+          id: "require-deposit",
+          kind: "toggle",
+          label: "Require Deposit",
+          subtitle: "Ask for deposit when booking",
+          icon: Wallet,
+          tone: "purple",
+          checked: depositOn,
+          onChange: setDepositOn,
+        },
+        {
+          id: "payment-provider",
+          kind: "nav",
+          label: "Payment Provider",
+          subtitle: "Connect Stripe or Square",
+          icon: Link2,
+          tone: "indigo",
+          value: "Not connected",
+        },
+      ],
+    },
+    {
+      title: "Appearance",
+      rows: [
+        {
+          id: "dark-mode",
+          kind: "toggle",
+          label: "Dark Mode",
+          subtitle: "Switch between dark and light theme",
+          icon: Moon,
+          tone: "accent",
+          checked: darkModeOn,
+          onChange: () => handleDarkModeToggle(),
+        },
+        {
+          id: "language",
+          kind: "nav",
+          label: "Language",
+          subtitle: "App display language",
+          icon: Globe,
+          tone: "warning",
+          value: "English",
         },
       ],
     },
@@ -228,23 +547,31 @@ export function SettingsScreen() {
           id: "subscription",
           kind: "nav",
           label: "Subscription",
-          subtitle:
-            profile.selected_plan === "pro"
-              ? "Pro plan"
-              : profile.selected_plan === "salon"
-                ? "Salon plan"
-                : "Free plan",
-          icon: Receipt,
+          subtitle: planSubtitle(profile.selected_plan),
+          icon: BarChart3,
+          tone: "accent",
         },
         {
-          id: "signout",
+          id: "export",
           kind: "nav",
-          label: "Sign out",
-          subtitle: displayName,
-          icon: LogOut,
-          onClick: () => {
-            void handleLogout();
-          },
+          label: "Export Data",
+          subtitle: "Download clients, appointments as CSV",
+          icon: Upload,
+          tone: "success",
+        },
+        {
+          id: "password",
+          kind: "nav",
+          label: "Change Password",
+          icon: Lock,
+          tone: "purple",
+        },
+        {
+          id: "help",
+          kind: "nav",
+          label: "Help & Support",
+          icon: CircleHelp,
+          tone: "warning",
         },
       ],
     },
@@ -260,102 +587,110 @@ export function SettingsScreen() {
       </div>
 
       <div className="sp-settings-scroll">
-        <section className="sp-settings-block sp-settings-profile" aria-label="Profile">
+        <section className="sp-settings-profile-card" aria-label="Profile">
+          <div className="sp-settings-avatar" aria-hidden>
+            {initials}
+          </div>
+          <div className="sp-settings-profile-copy">
+            <strong className="sp-settings-profile-name">{displayName}</strong>
+            {email ? (
+              <span className="sp-settings-profile-email">{email}</span>
+            ) : null}
+            <span className="sp-settings-profile-plan">
+              {planLabel(profile.selected_plan)}
+            </span>
+          </div>
           <button
             type="button"
-            className="sp-settings-profile-card"
+            className="sp-settings-profile-edit"
             onClick={() => router.push("/dashboard/settings/profile")}
           >
-            <div className="sp-avatar-lg" aria-hidden>
-              <CircleUserRound size={34} strokeWidth={1.5} />
-            </div>
-            <div className="sp-settings-profile-copy">
-              <strong>{displayName}</strong>
-              {email ? <span>{email}</span> : null}
-              {usernameLabel ? (
-                <span className="sp-settings-profile-username">
-                  {usernameLabel}
-                </span>
-              ) : null}
-            </div>
-            <span className="sp-chevron" aria-hidden>
-              ›
-            </span>
+            Edit
           </button>
         </section>
 
-        {sections.map((section, index) => (
-          <section
-            key={section.title ?? `section-${index}`}
-            className="sp-settings-block"
-          >
-            {section.title ? (
-              <div className="sp-settings-block-head">
-                <h2>{section.title}</h2>
-              </div>
-            ) : null}
+        <section className="sp-settings-block">
+          <div className="sp-settings-block-head">
+            <h2>Booking Link</h2>
+          </div>
+          <div className="sp-settings-booking-card">
+            <div className="sp-settings-booking-url">
+              <span className="sp-settings-booking-url-text">
+                {bookUrl ? displayBookUrl(bookUrl) : "Set up your booking link"}
+              </span>
+              <button
+                type="button"
+                className={
+                  copied
+                    ? "sp-settings-copy-btn is-copied"
+                    : "sp-settings-copy-btn"
+                }
+                onClick={() => {
+                  void handleCopyLink();
+                }}
+                disabled={!bookUrl}
+              >
+                {copied ? "Copied!" : "Copy"}
+              </button>
+            </div>
+            <div className="sp-settings-share-row">
+              <button
+                type="button"
+                className="sp-settings-share-btn"
+                onClick={handleShareSms}
+                disabled={!bookUrl}
+              >
+                <Smartphone size={14} strokeWidth={1.85} aria-hidden />
+                SMS
+              </button>
+              <button
+                type="button"
+                className="sp-settings-share-btn"
+                onClick={() => router.push("/dashboard/book-link")}
+              >
+                <QrCode size={14} strokeWidth={1.85} aria-hidden />
+                QR Code
+              </button>
+              <button
+                type="button"
+                className="sp-settings-share-btn"
+                onClick={() => {
+                  void handleShareNative();
+                }}
+                disabled={!bookUrl}
+              >
+                <Camera size={14} strokeWidth={1.85} aria-hidden />
+                Instagram
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {sections.map((section) => (
+          <section key={section.title} className="sp-settings-block">
+            <div className="sp-settings-block-head">
+              <h2>{section.title}</h2>
+            </div>
             <ul className="sp-settings-list">
-              {section.rows.map((row) => {
-                const isDanger = row.id === "signout";
-                return (
-                  <li key={row.id}>
-                    {row.kind === "toggle" ? (
-                      <div
-                        className={
-                          isDanger
-                            ? "sp-settings-row is-danger"
-                            : "sp-settings-row"
-                        }
-                      >
-                        <SettingsIcon icon={row.icon} />
-                        <span className="sp-settings-copy">
-                          <span className="sp-settings-label">{row.label}</span>
-                          <span className="sp-settings-sub">{row.subtitle}</span>
-                        </span>
-                        <button
-                          type="button"
-                          className={
-                            row.checked
-                              ? "sp-toggle is-on"
-                              : "sp-toggle"
-                          }
-                          role="switch"
-                          aria-checked={row.checked}
-                          aria-label={row.label}
-                          onClick={() => row.onChange(!row.checked)}
-                        >
-                          <span className="sp-toggle-knob" aria-hidden />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className={
-                          isDanger
-                            ? "sp-settings-row is-danger"
-                            : "sp-settings-row"
-                        }
-                        onClick={row.onClick}
-                        disabled={!row.onClick}
-                      >
-                        <SettingsIcon icon={row.icon} />
-                        <span className="sp-settings-copy">
-                          <span className="sp-settings-label">{row.label}</span>
-                          <span className="sp-settings-sub">{row.subtitle}</span>
-                        </span>
-                        {row.onClick ? (
-                          <span className="sp-chevron" aria-hidden>
-                            ›
-                          </span>
-                        ) : null}
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
+              {section.rows.map((row) => (
+                <li key={row.id}>
+                  <SettingsRowView row={row} />
+                </li>
+              ))}
             </ul>
           </section>
         ))}
+
+        <button
+          type="button"
+          className="sp-settings-logout"
+          onClick={() => {
+            void handleLogout();
+          }}
+        >
+          Log Out
+        </button>
+        <p className="sp-settings-version">SalonPilot v0.1.0</p>
       </div>
     </div>
   );

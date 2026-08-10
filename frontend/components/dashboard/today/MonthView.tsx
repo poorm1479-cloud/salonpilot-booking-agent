@@ -132,41 +132,43 @@ export function MonthView({
 
       <div className="sp-month-day-detail">
         <p className="sp-month-day-detail-header">{detailLabel}</p>
-        {dayBookings.length === 0 ? (
-          <p className="sp-month-day-detail-empty">No appointments</p>
-        ) : (
-          <ul className="sp-month-day-detail-list">
-            {dayBookings.map((booking) => {
-              const duration = booking.endMin - booking.startMin;
-              const held = booking.status === "held";
-              return (
-                <li key={booking.id}>
-                  <button
-                    type="button"
-                    className={`sp-month-day-detail-item${held ? " is-held" : ""}`}
-                    onClick={() => onBookingClick?.(booking)}
-                  >
-                    <span
-                      className={`sp-month-day-detail-bar is-${booking.tone}`}
-                      aria-hidden
-                    />
-                    <span className="sp-month-day-detail-info">
-                      <span className="sp-month-day-detail-name">
-                        {booking.clientName}
+        <div className="sp-month-day-detail-body">
+          {dayBookings.length === 0 ? (
+            <p className="sp-month-day-detail-empty">No appointments</p>
+          ) : (
+            <ul className="sp-month-day-detail-list">
+              {dayBookings.map((booking) => {
+                const duration = booking.endMin - booking.startMin;
+                const held = booking.status === "held";
+                return (
+                  <li key={booking.id}>
+                    <button
+                      type="button"
+                      className={`sp-month-day-detail-item${held ? " is-held" : ""}`}
+                      onClick={() => onBookingClick?.(booking)}
+                    >
+                      <span
+                        className={`sp-month-day-detail-bar is-${booking.tone}`}
+                        aria-hidden
+                      />
+                      <span className="sp-month-day-detail-info">
+                        <span className="sp-month-day-detail-name">
+                          {booking.clientName}
+                        </span>
+                        <span className="sp-month-day-detail-service">
+                          {booking.serviceName} · {duration} min
+                        </span>
                       </span>
-                      <span className="sp-month-day-detail-service">
-                        {booking.serviceName} · {duration} min
+                      <span className="sp-month-day-detail-time">
+                        {formatClock(booking.startMin)}
                       </span>
-                    </span>
-                    <span className="sp-month-day-detail-time">
-                      {formatClock(booking.startMin)}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
     </div>
   );

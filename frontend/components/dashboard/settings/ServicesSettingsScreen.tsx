@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PriceUnit, ServiceSource, ServiceType } from "@shared/services";
 
 import { ServicesEditor } from "@/components/onboarding/ServicesEditor";
+import { ServicesImportSheet } from "@/components/onboarding/ServicesImportSheet";
 import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
 import {
@@ -63,6 +64,7 @@ export function ServicesSettingsScreen() {
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [amenities, setAmenities] = useState<string[]>([]);
   const [services, setServices] = useState<EditableService[]>([emptyService()]);
+  const [importSheetOpen, setImportSheetOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,69 +151,75 @@ export function ServicesSettingsScreen() {
   }
 
   return (
-    <form
-      className="sp-screen sp-screen-settings sp-profile-edit"
-      onSubmit={handleSubmit}
-    >
-      <div className="sp-settings-sticky">
-        <header className="sp-detail-nav">
+    <>
+      <form
+        className="sp-screen sp-screen-settings sp-profile-edit"
+        onSubmit={handleSubmit}
+      >
+        <div className="sp-settings-sticky">
+          <header className="sp-detail-nav">
+            <button
+              type="button"
+              className="sp-detail-back"
+              onClick={() => router.push("/dashboard/settings")}
+            >
+              <ChevronLeft size={22} strokeWidth={2} aria-hidden />
+              Settings
+            </button>
+            <ColorModeToggle />
+          </header>
+
+          <header className="sp-page-header">
+            <h1>Services</h1>
+          </header>
+        </div>
+
+        <div className="sp-settings-scroll">
+          <section className="sp-settings-block">
+            <div className="sp-settings-block-head">
+              <h2>Service menu</h2>
+            </div>
+            {loading ? (
+              <p className="sp-settings-inline-status">Loading services…</p>
+            ) : (
+              <div className="sp-settings-editor-bridge">
+                <ServicesEditor
+                  layout="fields"
+                  services={services}
+                  busy={saving}
+                  error={error}
+                  onChange={setServices}
+                  onSubmit={() => undefined}
+                  onBack={() => undefined}
+                  subtitle={null}
+                />
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="sp-profile-edit-actions sp-profile-edit-actions-import">
           <button
             type="button"
-            className="sp-detail-back"
-            onClick={() => router.push("/dashboard/settings")}
+            className="sp-btn sp-btn-ghost"
+            disabled={saving || loading}
+            onClick={() => setImportSheetOpen(true)}
           >
-            <ChevronLeft size={22} strokeWidth={2} aria-hidden />
-            Settings
+            Import
           </button>
-          <ColorModeToggle />
-        </header>
-
-        <header className="sp-page-header">
-          <h1>Services</h1>
-        </header>
-      </div>
-
-      <div className="sp-settings-scroll">
-        <section className="sp-settings-block">
-          <div className="sp-settings-block-head">
-            <h2>Service menu</h2>
-          </div>
-          {loading ? (
-            <p className="sp-settings-inline-status">Loading services…</p>
-          ) : (
-            <div className="sp-settings-editor-bridge">
-              <ServicesEditor
-                layout="fields"
-                services={services}
-                busy={saving}
-                error={error}
-                onChange={setServices}
-                onSubmit={() => undefined}
-                onBack={() => undefined}
-                subtitle={null}
-              />
-            </div>
-          )}
-        </section>
-      </div>
-
-      <div className="sp-profile-edit-actions">
-        <button
-          type="button"
-          className="sp-btn sp-btn-ghost"
-          disabled={saving || loading}
-          onClick={() => router.push("/dashboard/settings")}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          className="sp-btn sp-btn-primary"
-          disabled={saving || loading || !tenantId}
-        >
-          {saving ? "Saving…" : "Save changes"}
-        </button>
-      </div>
-    </form>
+          <button
+            type="submit"
+            className="sp-btn sp-btn-primary"
+            disabled={saving || loading || !tenantId}
+          >
+            {saving ? "Saving…" : "Save changes"}
+          </button>
+        </div>
+      </form>
+      <ServicesImportSheet
+        open={importSheetOpen}
+        onClose={() => setImportSheetOpen(false)}
+      />
+    </>
   );
 }

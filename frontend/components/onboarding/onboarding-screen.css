@@ -1,5 +1,11 @@
 /* Onboarding screens matching auth/landing — prefix: ob- */
 
+body:has(.ob-root) {
+  overflow: hidden;
+  height: 100svh;
+  max-height: 100svh;
+}
+
 .ob-root {
   --ob-bg: #0e1621;
   --ob-text: #ffffff;
@@ -16,7 +22,10 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--ob-bg);
   color: var(--ob-text);
-  min-height: 100dvh;
+  height: 100svh;
+  max-height: 100svh;
+  overflow: hidden;
+  overscroll-behavior: none;
   transition: background 0.3s, color 0.3s;
   -webkit-font-smoothing: antialiased;
   position: relative;
@@ -61,29 +70,31 @@
 .ob-screen {
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
-  padding: 60px 24px 40px;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  padding: 60px 24px 0;
   max-width: 420px;
   margin: 0 auto;
   animation: ob-fadeIn 0.3s ease;
 }
 
 .ob-screen-scroll {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding-bottom: 16px;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 @keyframes ob-fadeIn {
   from {
     opacity: 0;
-    transform: translateY(12px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -93,6 +104,7 @@
   justify-content: space-between;
   margin-bottom: 8px;
   min-height: 32px;
+  flex-shrink: 0;
 }
 
 .ob-back {
@@ -239,6 +251,30 @@
 }
 
 .ob-btn-primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ob-btn-secondary {
+  width: 100%;
+  padding: 16px;
+  border-radius: 28px;
+  border: 1.5px solid var(--ob-input-border);
+  background: var(--ob-card-bg);
+  color: var(--ob-text);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.2s, border-color 0.2s;
+  font-family: inherit;
+}
+
+.ob-btn-secondary:hover {
+  border-color: var(--ob-accent);
+  opacity: 0.95;
+}
+
+.ob-btn-secondary:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -653,10 +689,29 @@
   color: var(--ob-sub);
   cursor: pointer;
   padding: 6px;
+  border-radius: 8px;
+  transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
 .ob-root .onboarding-icon-btn:hover {
   color: var(--ob-danger);
+}
+
+.ob-root .onboarding-icon-btn.is-confirm {
+  color: var(--ob-danger);
+  background: rgba(255, 59, 48, 0.12);
+  box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.35);
+  animation: ob-confirm-pulse 1.1s ease infinite;
+}
+
+@keyframes ob-confirm-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
 }
 
 .ob-root .onboarding-add-service-link,
@@ -719,6 +774,25 @@
 }
 
 .ob-actions {
-  margin-top: auto;
-  padding-top: 16px;
+  flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  margin-top: 0;
+  padding: 12px 0 max(16px, env(safe-area-inset-bottom));
+  background: var(--ob-bg);
+  border-top: 1px solid color-mix(in srgb, var(--ob-input-border) 70%, transparent);
+  box-shadow: 0 -8px 20px color-mix(in srgb, var(--ob-text) 6%, transparent);
+  z-index: 5;
+}
+
+.ob-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.ob-actions .ob-btn-primary,
+.ob-actions .ob-btn-secondary {
+  margin-top: 0;
 }

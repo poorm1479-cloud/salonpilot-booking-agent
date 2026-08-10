@@ -10,6 +10,7 @@ import { OnboardingImportProgress } from "@/components/onboarding/OnboardingImpo
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
 import { OnboardingStepHeader } from "@/components/onboarding/OnboardingStepHeader";
 import { ServicesEditor } from "@/components/onboarding/ServicesEditor";
+import { ServicesImportSheet } from "@/components/onboarding/ServicesImportSheet";
 import {
   StudioStep,
   type StudioDraft,
@@ -109,6 +110,7 @@ export default function OnboardingPage() {
   const [hoursAutofilled, setHoursAutofilled] = useState<boolean | null>(null);
   const [hoursSourceHint, setHoursSourceHint] = useState<string | null>(null);
   const [bookUrl, setBookUrl] = useState<string | null>(null);
+  const [importSheetOpen, setImportSheetOpen] = useState(false);
 
   const sessionUserId = session?.user?.id ?? null;
   const bootstrappedUserRef = useRef<string | null>(null);
@@ -689,42 +691,56 @@ export default function OnboardingPage() {
       ) : null}
 
       {view === "services" ? (
-        <form className="ob-screen" onSubmit={handleServicesSubmit}>
-          <OnboardingStepHeader
-            stepIndex={3}
-            busy={isBusy}
-            onBack={() => {
-              setError(null);
-              setView("hours");
-            }}
-          />
-          <div className="ob-screen-scroll">
-            <h2 className="ob-title">Your services</h2>
-            <p className="ob-sub">
-              Select the services you offer, or add your own.
-            </p>
-            <ServicesEditor
-              layout="fields"
-              services={services}
+        <>
+          <form className="ob-screen" onSubmit={handleServicesSubmit}>
+            <OnboardingStepHeader
+              stepIndex={3}
               busy={isBusy}
-              error={error}
-              onChange={setServices}
-              onSubmit={() => {
-                void handleSaveServices();
+              onBack={() => {
+                setError(null);
+                setView("hours");
               }}
-              onBack={() => undefined}
             />
-          </div>
-          <div className="ob-actions">
-            <button
-              type="submit"
-              className="ob-btn-primary"
-              disabled={isBusy}
-            >
-              {isBusy ? "Saving…" : "Continue"}
-            </button>
-          </div>
-        </form>
+            <div className="ob-screen-scroll">
+              <h2 className="ob-title">Your services</h2>
+              <p className="ob-sub">
+                Select the services you offer, or add your own.
+              </p>
+              <ServicesEditor
+                layout="fields"
+                services={services}
+                busy={isBusy}
+                error={error}
+                onChange={setServices}
+                onSubmit={() => {
+                  void handleSaveServices();
+                }}
+                onBack={() => undefined}
+              />
+            </div>
+            <div className="ob-actions ob-actions-row">
+              <button
+                type="button"
+                className="ob-btn-secondary"
+                disabled={isBusy}
+                onClick={() => setImportSheetOpen(true)}
+              >
+                Import
+              </button>
+              <button
+                type="submit"
+                className="ob-btn-primary"
+                disabled={isBusy}
+              >
+                {isBusy ? "Saving…" : "Continue"}
+              </button>
+            </div>
+          </form>
+          <ServicesImportSheet
+            open={importSheetOpen}
+            onClose={() => setImportSheetOpen(false)}
+          />
+        </>
       ) : null}
 
       {view === "done" ? (

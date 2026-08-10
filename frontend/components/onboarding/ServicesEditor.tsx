@@ -58,6 +58,9 @@ export function ServicesEditor({
   const [pendingRemoveCategory, setPendingRemoveCategory] = useState<
     string | null
   >(null);
+  const [pendingRemoveServiceKey, setPendingRemoveServiceKey] = useState<
+    string | null
+  >(null);
 
   // Categories are derived only from services that exist.
   // Empty categories are never kept.
@@ -121,6 +124,16 @@ export function ServicesEditor({
 
   function removeRow(key: string) {
     onChange(services.filter((row) => row.key !== key));
+    setPendingRemoveServiceKey(null);
+  }
+
+  function requestRemoveRow(key: string) {
+    if (pendingRemoveServiceKey === key) {
+      removeRow(key);
+      return;
+    }
+    setPendingRemoveCategory(null);
+    setPendingRemoveServiceKey(key);
   }
 
   function renameCategory(from: string, toRaw: string) {
@@ -152,6 +165,7 @@ export function ServicesEditor({
   }
 
   function requestRemoveCategory(category: string) {
+    setPendingRemoveServiceKey(null);
     setPendingRemoveCategory(category);
   }
 
@@ -219,31 +233,17 @@ export function ServicesEditor({
                   {categories.length > 1 ? (
                     pendingRemoveCategory?.toLowerCase() ===
                     category.toLowerCase() ? (
-                      <div
-                        className="onboarding-category-remove-confirm"
-                        role="group"
+                      <button
+                        type="button"
+                        className="auth-text-btn onboarding-category-remove is-confirm"
+                        disabled={busy}
                         aria-label={`Confirm remove ${category}`}
+                        autoFocus
+                        onBlur={cancelRemoveCategory}
+                        onClick={() => removeCategory(category)}
                       >
-                        <span className="onboarding-category-remove-prompt">
-                          Remove category?
-                        </span>
-                        <button
-                          type="button"
-                          className="auth-text-btn onboarding-category-remove is-confirm"
-                          disabled={busy}
-                          onClick={() => removeCategory(category)}
-                        >
-                          Confirm
-                        </button>
-                        <button
-                          type="button"
-                          className="auth-text-btn onboarding-category-remove-cancel"
-                          disabled={busy}
-                          onClick={cancelRemoveCategory}
-                        >
-                          Cancel
-                        </button>
-                      </div>
+                        Confirm
+                      </button>
                     ) : (
                       <button
                         type="button"
@@ -332,9 +332,28 @@ export function ServicesEditor({
                           <td className="onboarding-table-actions onboarding-col-actions">
                             <button
                               type="button"
-                              className="onboarding-icon-btn"
-                              aria-label={`Remove ${row.name || "service"}`}
-                              onClick={() => removeRow(row.key)}
+                              className={
+                                pendingRemoveServiceKey === row.key
+                                  ? "onboarding-icon-btn is-confirm"
+                                  : "onboarding-icon-btn"
+                              }
+                              aria-label={
+                                pendingRemoveServiceKey === row.key
+                                  ? `Click again to remove ${row.name || "service"}`
+                                  : `Remove ${row.name || "service"}`
+                              }
+                              title={
+                                pendingRemoveServiceKey === row.key
+                                  ? "Click again to remove"
+                                  : "Remove"
+                              }
+                              disabled={busy}
+                              onBlur={() => {
+                                if (pendingRemoveServiceKey === row.key) {
+                                  setPendingRemoveServiceKey(null);
+                                }
+                              }}
+                              onClick={() => requestRemoveRow(row.key)}
                             >
                               <Trash2 size={15} strokeWidth={1.75} />
                             </button>

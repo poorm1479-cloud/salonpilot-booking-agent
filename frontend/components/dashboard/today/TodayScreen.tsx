@@ -11,7 +11,6 @@ import {
 import { BookingFab } from "@/components/dashboard/today/BookingFab";
 import { CalendarMonthNav } from "@/components/dashboard/today/CalendarMonthNav";
 import { DateHeader } from "@/components/dashboard/today/DateHeader";
-import { DayTimeline } from "@/components/dashboard/today/DayTimeline";
 import { MonthView } from "@/components/dashboard/today/MonthView";
 import { ThreeDayView } from "@/components/dashboard/today/ThreeDayView";
 import {
@@ -29,12 +28,14 @@ import {
   dateFromDateKey,
   dateKeyFromLocalDate,
   filterBookingsForDateKey,
+  formatClock,
   getTenantCalendarContext,
   listActiveServices,
   listBookingsInRange,
   monthBoundsUtc,
   nowInTimeZone,
   resolveDayWindow,
+  updateBookingTime,
   type CalendarBooking,
   type CalendarService,
 } from "@/lib/bookings-api";
@@ -109,9 +110,21 @@ export function TodayScreen() {
   const selectedMonthKey = `${selectedDate.getFullYear()}-${selectedDate.getMonth()}`;
   const viewMonthKey = `${viewMonth.getFullYear()}-${viewMonth.getMonth()}`;
   const threeDayMonthKey = `${threeDayStart.getFullYear()}-${threeDayStart.getMonth()}`;
+  const threeDayPeekStartMonthKey = (() => {
+    const peek = addDays(threeDayStart, -1);
+    return `${peek.getFullYear()}-${peek.getMonth()}`;
+  })();
   const threeDayEndMonthKey = (() => {
-    const end = addDays(threeDayStart, 2);
+    const end = addDays(threeDayStart, 3);
     return `${end.getFullYear()}-${end.getMonth()}`;
+  })();
+  const dayPeekPrevMonthKey = (() => {
+    const peek = addDays(selectedDate, -1);
+    return `${peek.getFullYear()}-${peek.getMonth()}`;
+  })();
+  const dayPeekNextMonthKey = (() => {
+    const peek = addDays(selectedDate, 1);
+    return `${peek.getFullYear()}-${peek.getMonth()}`;
   })();
 
   useEffect(() => {
@@ -125,7 +138,6 @@ export function TodayScreen() {
   }, [timezone, nowTick]);
 
   const isToday = selectedKey === now.dateKey;
-  const nowMin = isToday ? now.minutes : null;
 
   useEffect(() => {
     if (!supabase) {
@@ -159,7 +171,10 @@ export function TodayScreen() {
           viewMonthKey,
           selectedMonthKey,
           threeDayMonthKey,
+          threeDayPeekStartMonthKey,
           threeDayEndMonthKey,
+          dayPeekPrevMonthKey,
+          dayPeekNextMonthKey,
         ]);
         const bounds = [...monthKeys].map((key) => {
           const [year, monthIndex] = key.split("-").map(Number);
@@ -209,7 +224,10 @@ export function TodayScreen() {
     viewMonthKey,
     selectedMonthKey,
     threeDayMonthKey,
+    threeDayPeekStartMonthKey,
     threeDayEndMonthKey,
+    dayPeekPrevMonthKey,
+    dayPeekNextMonthKey,
   ]);
 
   useEffect(() => {
@@ -266,29 +284,73 @@ export function TodayScreen() {
     [monthBookings, selectedKey],
   );
 
+  /** Visible day plus one peek on each side for swipe. */
+  const dayBookingsByDateKey = useMemo(() => {
+    const map: Record<string, CalendarBooking[]> = {};
+    for (const offset of [-1, 0, 1]) {
+      const key = dateKeyFromLocalDate(addDays(selectedDate, offset));
+      map[key] = filterBookingsForDateKey(monthBookings, key);
+    }
+    return map;
+  }, [selectedDate, monthBookings]);
+
   const dayWindow = useMemo(
     () => resolveDayWindow(businessHours, selectedDate),
     [businessHours, selectedDate],
   );
 
-  const canvas = useMemo(
-    () => canvasWindowForDay(dayWindow, dayBookings, nowMin),
-    [dayWindow, dayBookings, nowMin],
-  );
+  const dayCanvas = useMemo(() => {
+    let start = Number.POSITIVE_INFINITY;
+    let end = Number.NEGATIVE_INFINITY;
+    let hasOpen = false;
+
+    for (const offset of [-1, 0, 1]) {
+      const day = addDays(selectedDate, offset);
+      const window = resolveDayWindow(businessHours, day);
+      const key = dateKeyFromLocalDate(day);
+      const bookings = dayBookingsByDateKey[key] ?? [];
+      const dayNowMin = key === now.dateKey ? now.minutes : null;
+      const canvasForDay = canvasWindowForDay(window, bookings, dayNowMin);
+      if (!window.closed || bookings.length > 0) {
+        hasOpen = true;
+      }
+      start = Math.min(start, canvasForDay.dayStartMin);
+      end = Math.max(end, canvasForDay.dayEndMin);
+    }
+
+    if (!hasOpen || !Number.isFinite(start) || !Number.isFinite(end)) {
+      return { dayStartMin: 8 * 60, dayEndMin: 19 * 60 };
+    }
+    return { dayStartMin: start, dayEndMin: end };
+  }, [
+    selectedDate,
+    businessHours,
+    dayBookingsByDateKey,
+    now.dateKey,
+    now.minutes,
+  ]);
+
+  const dayNowMin = [-1, 0, 1].some(
+    (offset) =>
+      dateKeyFromLocalDate(addDays(selectedDate, offset)) === now.dateKey,
+  )
+    ? now.minutes
+    : null;
 
   const threeDays = useMemo(
     () => [0, 1, 2].map((offset) => addDays(threeDayStart, offset)),
     [threeDayStart],
   );
 
+  /** Visible 3 days plus one peek on each side for column slide. */
   const threeBookingsByDateKey = useMemo(() => {
     const map: Record<string, CalendarBooking[]> = {};
-    for (const day of threeDays) {
-      const key = dateKeyFromLocalDate(day);
+    for (const offset of [-1, 0, 1, 2, 3]) {
+      const key = dateKeyFromLocalDate(addDays(threeDayStart, offset));
       map[key] = filterBookingsForDateKey(monthBookings, key);
     }
     return map;
-  }, [threeDays, monthBookings]);
+  }, [threeDayStart, monthBookings]);
 
   const threeCanvas = useMemo(() => {
     let start = Number.POSITIVE_INFINITY;
@@ -314,8 +376,9 @@ export function TodayScreen() {
     return { dayStartMin: start, dayEndMin: end };
   }, [threeDays, businessHours, threeBookingsByDateKey, now.dateKey, now.minutes]);
 
-  const threeNowMin = threeDays.some(
-    (day) => dateKeyFromLocalDate(day) === now.dateKey,
+  const threeNowMin = [-1, 0, 1, 2, 3].some(
+    (offset) =>
+      dateKeyFromLocalDate(addDays(threeDayStart, offset)) === now.dateKey,
   )
     ? now.minutes
     : null;
@@ -498,6 +561,72 @@ export function TodayScreen() {
     }
   }
 
+  async function handleBookingMove(
+    booking: CalendarBooking,
+    next: { dateKey: string; startMin: number },
+  ) {
+    if (!supabase || !tenantId) {
+      flash("No salon found for this account.");
+      return;
+    }
+    if (
+      booking.dateKey === next.dateKey &&
+      booking.startMin === next.startMin
+    ) {
+      return;
+    }
+
+    const durationMinutes = Math.max(booking.endMin - booking.startMin, 5);
+    const optimistic: CalendarBooking = {
+      ...booking,
+      dateKey: next.dateKey,
+      startMin: next.startMin,
+      endMin: next.startMin + durationMinutes,
+    };
+
+    setMonthBookings((prev) => {
+      const without = prev.filter((row) => row.id !== booking.id);
+      return [...without, optimistic].sort((a, b) => {
+        if (a.dateKey !== b.dateKey) {
+          return a.dateKey.localeCompare(b.dateKey);
+        }
+        return a.startMin - b.startMin;
+      });
+    });
+
+    try {
+      const updated = await updateBookingTime(supabase, tenantId, timezone, {
+        bookingId: booking.id,
+        dateKey: next.dateKey,
+        startMin: next.startMin,
+        durationMinutes,
+      });
+      setMonthBookings((prev) => {
+        const without = prev.filter((row) => row.id !== updated.id);
+        return [...without, updated].sort((a, b) => {
+          if (a.dateKey !== b.dateKey) {
+            return a.dateKey.localeCompare(b.dateKey);
+          }
+          return a.startMin - b.startMin;
+        });
+      });
+      flash(`Moved ${updated.clientName} · ${formatClock(updated.startMin)}`);
+    } catch (err) {
+      setMonthBookings((prev) => {
+        const without = prev.filter((row) => row.id !== booking.id);
+        return [...without, booking].sort((a, b) => {
+          if (a.dateKey !== b.dateKey) {
+            return a.dateKey.localeCompare(b.dateKey);
+          }
+          return a.startMin - b.startMin;
+        });
+      });
+      flash(
+        err instanceof Error ? err.message : "Failed to move booking",
+      );
+    }
+  }
+
   const fabDefaultStart =
     isToday
       ? Math.max(now.minutes, dayWindow.dayStartMin)
@@ -518,7 +647,9 @@ export function TodayScreen() {
         ) : null}
       </div>
 
-      <div className="sp-today-scroll">
+      <div
+        className={`sp-today-scroll${viewMode === "month" ? " is-month" : ""}`}
+      >
         {loading ? (
           <p className="sp-timeline-status">Loading schedule…</p>
         ) : error ? (
@@ -528,15 +659,21 @@ export function TodayScreen() {
             {dayWindow.closed && dayBookings.length === 0 ? (
               <p className="sp-timeline-status">Closed today</p>
             ) : null}
-            <DayTimeline
-              bookings={dayBookings}
-              dayStartMin={canvas.dayStartMin}
-              dayEndMin={canvas.dayEndMin}
-              nowMin={nowMin}
+            <ThreeDayView
+              variant="day"
+              startDate={selectedDate}
+              bookingsByDateKey={dayBookingsByDateKey}
+              dayStartMin={dayCanvas.dayStartMin}
+              dayEndMin={dayCanvas.dayEndMin}
+              todayKey={now.dateKey}
+              nowMin={dayNowMin}
               onBookingClick={(booking) =>
                 flash(`Booking detail · ${booking.clientName} (soon)`)
               }
-              onSlotClick={(startMin) => openAddSheet(startMin)}
+              onSlotClick={(dateKey, startMin) => openAddSheet(startMin, dateKey)}
+              onBookingMove={handleBookingMove}
+              onSwipePrev={() => selectDate(addDays(selectedDate, -1))}
+              onSwipeNext={() => selectDate(addDays(selectedDate, 1))}
             />
           </>
         ) : viewMode === "3day" ? (
@@ -551,6 +688,7 @@ export function TodayScreen() {
               flash(`Booking detail · ${booking.clientName} (soon)`)
             }
             onSlotClick={(dateKey, startMin) => openAddSheet(startMin, dateKey)}
+            onBookingMove={handleBookingMove}
             onSwipePrev={navPrev}
             onSwipeNext={navNext}
           />

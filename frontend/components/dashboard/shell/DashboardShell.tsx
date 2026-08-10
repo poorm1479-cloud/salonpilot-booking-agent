@@ -12,12 +12,15 @@ import {
 import { useRouter } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
 
+import { AgentChatPanel } from "@/components/dashboard/agent/AgentChatPanel";
+import { AgentFab } from "@/components/dashboard/agent/AgentFab";
 import { DashboardNav } from "@/components/dashboard/shell/DashboardNav";
 import { findExistingTenantId } from "@/lib/ensure-tenant";
 import { getTenantStudioName } from "@/lib/bookings-api";
 import { fetchMyProfile, type Profile } from "@/lib/profile-api";
 import { getSupabase } from "@/lib/supabase";
 
+import "@/components/dashboard/agent/agent-chat.css";
 import "@/components/dashboard/styles/dashboard.css";
 
 type DashboardContextValue = {
@@ -67,6 +70,7 @@ export function DashboardShell({ children }: DashboardShellProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [studioName, setStudioName] = useState<string | null>(null);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [ready, setReady] = useState(() => !supabase);
 
   useEffect(() => {
@@ -193,6 +197,14 @@ export function DashboardShell({ children }: DashboardShellProps) {
           <main className="sp-main">
             <div className="sp-main-inner">{children}</div>
           </main>
+          <AgentFab
+            hidden={agentOpen}
+            onClick={() => setAgentOpen(true)}
+          />
+          <AgentChatPanel
+            open={agentOpen}
+            onClose={() => setAgentOpen(false)}
+          />
         </div>
       </div>
     </DashboardContext.Provider>

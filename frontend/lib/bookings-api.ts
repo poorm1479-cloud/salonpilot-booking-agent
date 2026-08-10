@@ -794,7 +794,7 @@ function throwBookingWriteError(error: {
   }
   if (error.code === "42501" || /row-level security/i.test(error.message)) {
     throw new BookingsApiError(
-      "You don't have access to create bookings for this salon. Refresh or sign in again.",
+      "You don't have access to change bookings for this salon. Refresh or sign in again.",
     );
   }
   throw new BookingsApiError(error.message);
@@ -888,6 +888,73 @@ export async function createBooking(
   const mapped = mapBooking(data as BookingRow, timeZone);
   if (!mapped) {
     throw new BookingsApiError("Booking was created but could not be displayed.");
+  }
+  return mapped;
+}
+
+export type UpdateBookingTimeInput = {
+  bookingId: string;
+  dateKey: string;
+  startMin: number;
+  durationMinutes: number;
+};
+
+/** Move a booking to a new local date/time, keeping the given duration. */
+export async function updateBookingTime(
+  supabase: SupabaseClient,
+  tenantId: string,
+  timeZone: string,
+  input: UpdateBookingTimeInput,
+): Promise<CalendarBooking> {
+  const bookingId = input.bookingId.trim();
+  if (!bookingId) {
+    throw new BookingsApiError("Missing booking.");
+  }
+  if (
+    !Number.isFinite(input.durationMinutes) ||
+    input.durationMinutes <= 0 ||
+    !Number.isInteger(input.durationMinutes)
+  ) {
+    throw new BookingsApiError("Invalid booking duration.");
+  }
+
+  const startIso = localDateTimeToUtcIso(
+    input.dateKey,
+    input.startMin,
+    timeZone,
+  );
+  const endIso = new Date(
+    new Date(startIso).getTime() + input.durationMinutes * 60_000,
+  ).toISOString();
+
+  const { data, error } = await supabase
+    .from("bookings")
+    .update({
+      start_time: startIso,
+      end_time: endIso,
+    })
+    .eq("tenant_id", tenantId)
+    .eq("id", bookingId)
+    .select(
+      `
+      id,
+      customer_id,
+      start_time,
+      end_time,
+      status,
+      customers ( name ),
+      services ( name, duration_minutes )
+    `,
+    )
+    .single();
+
+  if (error) {
+    throwBookingWriteError(error);
+  }
+
+  const mapped = mapBooking(data as BookingRow, timeZone);
+  if (!mapped) {
+    throw new BookingsApiError("Booking was updated but could not be displayed.");
   }
   return mapped;
 }

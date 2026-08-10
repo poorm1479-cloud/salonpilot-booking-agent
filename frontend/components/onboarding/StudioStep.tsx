@@ -1,7 +1,8 @@
 "use client";
 
-import { CheckCircle2 } from "lucide-react";
 import type { FormEvent } from "react";
+
+import { OnboardingStepHeader } from "@/components/onboarding/OnboardingStepHeader";
 
 export type StudioDraft = {
   name: string;
@@ -21,21 +22,33 @@ type StudioStepProps = {
   onBack: () => void;
 };
 
-const FIELDS: { key: StudioFieldKey; label: string; placeholder: string }[] = [
+const FIELDS: {
+  key: StudioFieldKey;
+  label: string;
+  placeholder: string;
+  type: "text" | "tel";
+  required: boolean;
+}[] = [
   {
     key: "name",
-    label: "Studio name",
-    placeholder: "Maria’s Hair Studio",
+    label: "Business name",
+    placeholder: "e.g. Studio Lauren",
+    type: "text",
+    required: true,
+  },
+  {
+    key: "phone",
+    label: "Phone number",
+    placeholder: "(555) 123-4567",
+    type: "tel",
+    required: false,
   },
   {
     key: "location",
     label: "Location",
-    placeholder: "2841 Sunset Blvd, Los Angeles",
-  },
-  {
-    key: "phone",
-    label: "Phone",
-    placeholder: "(323) 555-0147",
+    placeholder: "123 Main St, City, State",
+    type: "text",
+    required: true,
   },
 ];
 
@@ -56,71 +69,48 @@ export function StudioStep({
   }
 
   return (
-    <form className="auth-form auth-form-sticky" onSubmit={handleSubmit}>
-      <div className="onboarding-form-scroll">
-        <header className="auth-form-header">
-          <h2 className="auth-title">Your studio</h2>
-          <p className="onboarding-step-caption">Step 1 of 3</p>
-        </header>
+    <form className="ob-screen" onSubmit={handleSubmit}>
+      <OnboardingStepHeader stepIndex={1} onBack={onBack} busy={busy} />
 
-        {error ? <p className="auth-error">{error}</p> : null}
+      <div className="ob-screen-scroll">
+        <h2 className="ob-title">Your business</h2>
+        <p className="ob-sub">
+          Tell us about your salon. You can always change this later.
+        </p>
 
-        <div className="auth-form-fields">
-          {FIELDS.map((field) => (
-            <div className="auth-field" key={field.key}>
-              <div className="onboarding-field-label-row">
-                <label htmlFor={`studio-${field.key}`}>{field.label}</label>
-                {autofilled[field.key] ? (
-                  <span className="onboarding-autofill-badge">Auto-filled</span>
-                ) : null}
-              </div>
-              <input
-                id={`studio-${field.key}`}
-                className="auth-input"
-                type={field.key === "phone" ? "tel" : "text"}
-                placeholder={field.placeholder}
-                disabled={busy}
-                value={studio[field.key]}
-                onChange={(event) =>
-                  onChange({ ...studio, [field.key]: event.target.value })
-                }
-                required={field.key !== "phone"}
-              />
-            </div>
-          ))}
-        </div>
+        {error ? <p className="ob-msg ob-msg-error">{error}</p> : null}
+
+        {FIELDS.map((field) => (
+          <div className="ob-form-group" key={field.key}>
+            <label htmlFor={`studio-${field.key}`}>
+              {field.label}
+              {autofilled[field.key] ? " · Auto-filled" : ""}
+            </label>
+            <input
+              id={`studio-${field.key}`}
+              type={field.type}
+              placeholder={field.placeholder}
+              disabled={busy}
+              value={studio[field.key]}
+              required={field.required}
+              onChange={(event) =>
+                onChange({ ...studio, [field.key]: event.target.value })
+              }
+            />
+          </div>
+        ))}
 
         {autofillCount > 0 ? (
-          <div className="onboarding-autofill-banner">
-            <CheckCircle2
-              className="onboarding-autofill-banner-icon"
-              size={18}
-              strokeWidth={2}
-              aria-hidden
-            />
-            <span>
-              {autofillCount} field{autofillCount === 1 ? "" : "s"} auto-filled
-              from Google. Tap to edit.
-            </span>
+          <div className="ob-hint is-ok">
+            {autofillCount} field{autofillCount === 1 ? "" : "s"} auto-filled
+            from your page. Tap to edit.
           </div>
         ) : null}
       </div>
 
-      <div className="auth-form-actions onboarding-sticky-actions onboarding-actions-row">
-        <button
-          type="button"
-          className="auth-btn auth-btn-ghost"
-          disabled={busy}
-          onClick={onBack}
-        >
-          Back
-        </button>
-        <button
-          type="submit"
-          className="auth-btn auth-btn-primary"
-          disabled={busy}
-        >
-          {busy ? "Saving…" : "Next — Business hours"}
+      <div className="ob-actions">
+        <button type="submit" className="ob-btn-primary" disabled={busy}>
+          {busy ? "Saving…" : "Continue"}
         </button>
       </div>
     </form>

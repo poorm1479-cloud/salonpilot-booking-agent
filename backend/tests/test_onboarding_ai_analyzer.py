@@ -363,6 +363,88 @@ async def test_minimal_groq_budget_adds_warning(
     )
 
 
+def _chunk_keyed_side_effect(
+    payloads: dict[str, dict],
+    *,
+    fail_once: set[str] = frozenset(),
+    fail_always: set[str] = frozenset(),
+    call_counts: dict[str, int] | None = None,
+):
+    """Build an AsyncMock side_effect keyed by which chunk name appears in the
+    request payload, so behavior doesn't depend on concurrent call ordering."""
+    counts = call_counts if call_counts is not None else {}
+
+    async def _side_effect(*args, **kwargs):
+        content = kwargs["messages"][-1]["content"]
+        chunk_name = next(name for name in payloads if name in content)
+        counts[chunk_name] = counts.get(chunk_name, 0) + 1
+        if chunk_name in fail_always:
+            raise RuntimeError("chunk boom")
+        if chunk_name in fail_once and counts[chunk_name] == 1:
+            raise RuntimeError("chunk boom")
+        return _completion(payloads[chunk_name])
+
+    return _side_effect
+
+
+@pytest.mark.asyncio
+async def test_chunked_transient_failure_recovers_on_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A single timed-out/transient chunk failure should not drop its services —
+    it gets retried once and its items still make it into the catalog."""
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-key")
+
+    payloads = {
+        "chunk-a": {
+            "items": [{"category": "Hair", "name": "Cut", "price_min": 40}],
+            "description": None,
+            "extraction_confidence": "high",
+            "pages_used": [],
+            "warnings": [],
+        },
+        "chunk-b": {
+            "items": [{"category": "Hair", "name": "Color", "price_min": 80}],
+            "description": None,
+            "extraction_confidence": "medium",
+            "pages_used": [],
+            "warnings": [],
+        },
+        "chunk-c": {
+            "items": [{"category": "Color", "name": "Balayage", "price_min": 150}],
+            "description": None,
+            "extraction_confidence": "medium",
+            "pages_used": [],
+            "warnings": [],
+        },
+    }
+    call_counts: dict[str, int] = {}
+    openai_client = MagicMock()
+    openai_client.chat.completions.create = AsyncMock(
+        side_effect=_chunk_keyed_side_effect(
+            payloads, fail_once={"chunk-b"}, call_counts=call_counts
+        )
+    )
+    progress: list[tuple[int, int]] = []
+
+    with patch(
+        "app.services.onboarding_ai_analyzer.AsyncOpenAI",
+        return_value=openai_client,
+    ):
+        with patch("app.services.onboarding_ai_analyzer.AsyncGroq") as groq_cls:
+            catalog = await extract_service_catalog_chunked(
+                ["chunk-a", "chunk-b", "chunk-c"],
+                on_chunk_done=lambda done, total: progress.append((done, total)),
+            )
+
+    assert {item.name for item in catalog.items} == {"Cut", "Color", "Balayage"}
+    assert not catalog.warnings
+    assert call_counts["chunk-b"] == 2
+    groq_cls.assert_not_called()
+    assert progress[-1] == (3, 3)
+
+
 @pytest.mark.asyncio
 async def test_chunked_partial_failure_merges_without_groq(
     monkeypatch: pytest.MonkeyPatch,
@@ -370,27 +452,25 @@ async def test_chunked_partial_failure_merges_without_groq(
     monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
     monkeypatch.setenv("GROQ_API_KEY", "groq-key")
 
-    ok_a = {
-        "items": [{"category": "Hair", "name": "Cut", "price_min": 40}],
-        "description": None,
-        "extraction_confidence": "high",
-        "pages_used": [],
-        "warnings": [],
-    }
-    ok_c = {
-        "items": [{"category": "Color", "name": "Balayage", "price_min": 150}],
-        "description": None,
-        "extraction_confidence": "medium",
-        "pages_used": [],
-        "warnings": [],
+    payloads = {
+        "chunk-a": {
+            "items": [{"category": "Hair", "name": "Cut", "price_min": 40}],
+            "description": None,
+            "extraction_confidence": "high",
+            "pages_used": [],
+            "warnings": [],
+        },
+        "chunk-c": {
+            "items": [{"category": "Color", "name": "Balayage", "price_min": 150}],
+            "description": None,
+            "extraction_confidence": "medium",
+            "pages_used": [],
+            "warnings": [],
+        },
     }
     openai_client = MagicMock()
     openai_client.chat.completions.create = AsyncMock(
-        side_effect=[
-            _completion(ok_a),
-            RuntimeError("chunk boom"),
-            _completion(ok_c),
-        ]
+        side_effect=_chunk_keyed_side_effect(payloads, fail_always={"chunk-b"})
     )
     progress: list[tuple[int, int]] = []
 
@@ -406,7 +486,10 @@ async def test_chunked_partial_failure_merges_without_groq(
 
     assert {item.name for item in catalog.items} == {"Cut", "Balayage"}
     assert catalog.extraction_confidence == "medium"  # min of high/medium; failure keeps <= medium
-    assert any("Chunk 2/3 extraction failed" in warning for warning in catalog.warnings)
+    assert any(
+        "Chunk 2/3 extraction failed after retry" in warning
+        for warning in catalog.warnings
+    )
     groq_cls.assert_not_called()
     assert progress[-1] == (3, 3)
 
@@ -447,7 +530,8 @@ async def test_chunked_all_fail_triggers_groq_via_extract_service_catalog(
 
     assert catalog.provider_used == "groq"
     assert catalog.items[0].name == "Cut"
-    assert openai_client.chat.completions.create.await_count == 3
+    # Each of the 3 chunks is retried once before falling back to Groq.
+    assert openai_client.chat.completions.create.await_count == 6
     groq_cls.assert_called_once()
 
 

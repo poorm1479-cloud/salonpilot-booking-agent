@@ -13,6 +13,7 @@ from app.adapters.web_debug import router as web_debug_router
 from app.api.health import router as health_router
 from app.api.session import router as session_router
 from app.api.tenants import router as tenants_router
+from app.api.public_book import router as public_book_router
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -60,5 +61,6 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(session_router)
 app.include_router(tenants_router)
+app.include_router(public_book_router)
 app.include_router(web_debug_router)
 app.include_router(twilio_router)

@@ -48,11 +48,12 @@ _CACHE_TTL_SECONDS = 600
 # Keep the smaller/faster Groq model: Groq is only a rare TPM-safe fallback now.
 _DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
 _DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
-_TIMEOUT_SECONDS = 30.0
+_TIMEOUT_SECONDS = 60.0
 _OPENAI_MAX_TOKENS = 8000
 # Floor for per-chunk output budget when price-signal density is low / unknown.
 _OPENAI_CHUNK_MAX_TOKENS = 2000
 _OPENAI_CHUNK_MAX_TOKENS_CAP = 6000
+_OPENAI_CHUNK_CONCURRENCY = 4
 _GROQ_MAX_TOKENS = 2500  # Groq is fallback-only; summarization-style replies are enough
 _GROQ_TPM_LIMIT = 6000
 _GROQ_SYSTEM_OVERHEAD_TOKENS = 600
@@ -60,9 +61,17 @@ _GROQ_MINIMAL_FALLBACK_CHARS = 200
 _CONFIDENCE_RANK = {"high": 2, "medium": 1, "low": 0}
 _RANK_TO_CONFIDENCE = {2: "high", 1: "medium", 0: "low"}
 
-_SYSTEM_PROMPT = """You extract a salon service catalog from merged website page texts.
+_SYSTEM_PROMPT = """You extract salon business details and a service catalog from merged website page texts.
 Return a single JSON object only (no markdown) with this shape:
 {
+  "business_name": "Studio Lauren" or null,
+  "phone": "+1 (555) 123-4567" or null,
+  "address": "123 Main St, City, ST 12345" or null,
+  "business_hours": {
+    "Monday": "9:00 AM - 5:00 PM",
+    "Tuesday": "9:00 AM - 5:00 PM",
+    "Wednesday": "Closed"
+  } or null,
   "items": [
     {
       "category": "Hair",
@@ -131,6 +140,16 @@ Return a single JSON object only (no markdown) with this shape:
   "warnings": []
 }
 
+Business contact rules:
+- Prefer facts from website_text (footer, contact, about, header, schema.org, tel: links).
+- places_context may be incomplete or placeholder (e.g. name "Salon", address "Unknown"); do NOT copy placeholders.
+- business_name: the salon/studio brand name shown on the site.
+- phone: a public booking/contact phone if present; keep digits and common formatting.
+- address: location string useful for a salon profile. Prefer full street + city + region + postal code. City/region alone is OK when that is all the site shows. Only use null when no location is present.
+- business_hours: map weekday names (Monday..Sunday) to a human range like "9:00 AM - 5:00 PM", or "Closed". Use null when hours are not found.
+- If STRUCTURED_CONTACT or FOOTER sections appear in the text, treat them as high-confidence sources for contact fields.
+- If unsure about a contact field, use null rather than inventing.
+
 service_type definitions:
 - core: a primary bookable service on its own (cut, color, perm, etc.)
 - add_on: a paid add-on attached to a core service (deep treatment, scalp massage, etc.). Prefer items that have a price.
@@ -151,7 +170,8 @@ Pricing rules:
 _CHUNK_SYSTEM_PROMPT = (
     _SYSTEM_PROMPT
     + "\nThis text is only a chunk (partial) of the full website. "
-    "Extract only the services present in this chunk."
+    "Extract services present in this chunk, and any business contact/hours "
+    "facts present in this chunk."
 )
 
 _ai_cache: dict[str, tuple[float, ServiceCatalog]] = {}
@@ -383,7 +403,9 @@ async def extract_service_catalog(
     _apply_classification_warnings(catalog)
     _apply_under_extraction_heuristic(catalog, fallback_text)
 
-    _ai_cache[cache_key] = (now, catalog)
+    # Do not cache empty/failed extractions — they poison retries for 10 minutes.
+    if catalog.items:
+        _ai_cache[cache_key] = (now, catalog)
     return catalog.model_copy(deep=True)
 
 
@@ -439,25 +461,42 @@ async def _run_openai_chunked(
 ) -> tuple[ServiceCatalog, int, int]:
     model = os.getenv("ONBOARDING_OPENAI_MODEL", _DEFAULT_OPENAI_MODEL)
     total = len(chunks)
+    semaphore = asyncio.Semaphore(_OPENAI_CHUNK_CONCURRENCY)
 
-    async def _one(index: int, chunk: str) -> tuple[int, ServiceCatalog | Exception]:
-        try:
+    async def _attempt(chunk: str) -> ServiceCatalog:
+        async with semaphore:
             messages = _build_messages(
                 chunk,
                 places_context,
                 pages_used,
                 system_prompt=_CHUNK_SYSTEM_PROMPT,
             )
-            catalog = await _complete_json(
+            return await _complete_json(
                 provider="openai",
                 api_key=api_key,
                 model=model,
                 messages=messages,
                 max_tokens=_estimate_chunk_max_tokens(chunk),
             )
-            return index, catalog
-        except Exception as exc:
-            return index, exc
+
+    async def _one(index: int, chunk: str) -> tuple[int, ServiceCatalog | Exception]:
+        try:
+            return index, await _attempt(chunk)
+        except Exception as first_exc:
+            # A single slow/timed-out chunk shouldn't permanently drop its
+            # services from the catalog — retry once before giving up. By
+            # now other chunks have likely freed the semaphore, so the retry
+            # isn't competing with the full initial burst.
+            logger.info(
+                "Chunk %s/%s failed, retrying once: %s",
+                index + 1,
+                total,
+                first_exc,
+            )
+            try:
+                return index, await _attempt(chunk)
+            except Exception as retry_exc:
+                return index, retry_exc
 
     tasks = [
         asyncio.create_task(_one(index, chunk)) for index, chunk in enumerate(chunks)
@@ -476,6 +515,10 @@ async def _run_openai_chunked(
     descriptions: list[str] = []
     confidences: list[str] = []
     pages: list[str] = []
+    business_names: list[str] = []
+    phones: list[str] = []
+    addresses: list[str] = []
+    business_hours: dict[str, str] = {}
     successes = 0
     failures = 0
 
@@ -484,7 +527,9 @@ async def _run_openai_chunked(
         if isinstance(outcome, Exception):
             failures += 1
             reason = str(outcome) or type(outcome).__name__
-            warnings.append(f"Chunk {index + 1}/{total} extraction failed: {reason}")
+            warnings.append(
+                f"Chunk {index + 1}/{total} extraction failed after retry: {reason}"
+            )
             continue
         successes += 1
         merged_items.extend(outcome.items)
@@ -493,6 +538,18 @@ async def _run_openai_chunked(
                 warnings.append(warning)
         if outcome.description:
             descriptions.append(outcome.description)
+        if outcome.business_name:
+            business_names.append(outcome.business_name)
+        if outcome.phone:
+            phones.append(outcome.phone)
+        if outcome.address:
+            addresses.append(outcome.address)
+        if outcome.business_hours:
+            for day, hours in outcome.business_hours.items():
+                key = str(day).strip()
+                value = str(hours).strip()
+                if key and value and key not in business_hours:
+                    business_hours[key] = value
         confidences.append(outcome.extraction_confidence)
         for page in outcome.pages_used:
             if page not in pages:
@@ -517,6 +574,10 @@ async def _run_openai_chunked(
     return (
         ServiceCatalog(
             items=_dedupe_catalog_items(merged_items),
+            business_name=_pick_best_text(business_names),
+            phone=_pick_best_text(phones, prefer_shortest=True),
+            address=_pick_best_text(addresses),
+            business_hours=business_hours or None,
             description=description,
             extraction_confidence=confidence,
             pages_used=pages_used or pages,
@@ -526,6 +587,22 @@ async def _run_openai_chunked(
         successes,
         failures,
     )
+
+
+def _pick_best_text(
+    values: list[str],
+    *,
+    prefer_shortest: bool = False,
+) -> str | None:
+    cleaned = [value.strip() for value in values if value and value.strip()]
+    if not cleaned:
+        return None
+    placeholderish = {"salon", "unknown", "n/a", "na", "none"}
+    usable = [value for value in cleaned if value.lower() not in placeholderish]
+    pool = usable or cleaned
+    if prefer_shortest:
+        return min(pool, key=len)
+    return max(pool, key=len)
 
 
 def _merge_chunk_confidence(

@@ -1,18 +1,26 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 
-import { AuthBrandHeader, AuthShell } from "@/components/auth";
 import { BusinessHoursEditor } from "@/components/onboarding/BusinessHoursEditor";
-import { OnboardingProgress } from "@/components/onboarding/OnboardingProgress";
+import { OnboardingDoneStep } from "@/components/onboarding/OnboardingDoneStep";
+import { OnboardingImportProgress } from "@/components/onboarding/OnboardingImportProgress";
+import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
+import { OnboardingStepHeader } from "@/components/onboarding/OnboardingStepHeader";
 import { ServicesEditor } from "@/components/onboarding/ServicesEditor";
 import {
   StudioStep,
   type StudioDraft,
 } from "@/components/onboarding/StudioStep";
 import { WebsiteImportStep } from "@/components/onboarding/WebsiteImportStep";
+import {
+  clearOnboardingDraft,
+  loadOnboardingDraft,
+  saveOnboardingDraft,
+  toPersistedView,
+} from "@/lib/onboarding-draft";
 import {
   ensureOnboardingTenant,
   updateTenantStudio,
@@ -41,6 +49,7 @@ import {
 import {
   bulkReplaceServices,
   enrichOnboardingStream,
+  getTenantBookLink,
   SignupApiError,
   updateBusinessHours,
   type EnrichProgressEvent,
@@ -51,15 +60,24 @@ import { getSupabase } from "@/lib/supabase";
 type View =
   | "loading"
   | "website"
+  | "importing"
   | "studio"
   | "hours"
   | "services"
+  | "done"
   | "finishing";
 
 type StudioAutofill = Partial<Record<keyof StudioDraft, boolean>>;
 
 function emptyStudio(): StudioDraft {
   return { name: "", location: "", phone: "" };
+}
+
+function buildBookUrl(slug: string): string {
+  if (typeof window !== "undefined") {
+    return `${window.location.origin}/book/${slug}`;
+  }
+  return `/book/${slug}`;
 }
 
 export default function OnboardingPage() {
@@ -90,6 +108,11 @@ export default function OnboardingPage() {
     useState<Record<DayKey, DayHoursRow>>(defaultHours);
   const [hoursAutofilled, setHoursAutofilled] = useState<boolean | null>(null);
   const [hoursSourceHint, setHoursSourceHint] = useState<string | null>(null);
+  const [bookUrl, setBookUrl] = useState<string | null>(null);
+
+  const sessionUserId = session?.user?.id ?? null;
+  const bootstrappedUserRef = useRef<string | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
 
   useEffect(() => {
     if (!supabase) {
@@ -115,13 +138,22 @@ export default function OnboardingPage() {
     }
     if (!supabase) {
       setView("website");
+      setDraftReady(true);
       setError(
         "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.",
       );
       return;
     }
-    if (!session) {
+    if (!session || !sessionUserId) {
+      bootstrappedUserRef.current = null;
+      setDraftReady(false);
       router.replace("/auth/login");
+      return;
+    }
+
+    // Tab focus often refreshes the Supabase session object (TOKEN_REFRESHED).
+    // Re-running this bootstrap would wipe in-memory step state back to Web URL.
+    if (bootstrappedUserRef.current === sessionUserId) {
       return;
     }
 
@@ -137,13 +169,13 @@ export default function OnboardingPage() {
         }
 
         if (next.onboarding_status === "done") {
+          clearOnboardingDraft(sessionUserId);
           router.replace("/dashboard");
           return;
         }
 
-        // New flow skips intent + pricing. Legacy users who already finished
-        // hours (old pricing step) are closed out on the free plan.
         if (next.onboarding_status === "hours_confirmed") {
+          clearOnboardingDraft(sessionUserId);
           setView("finishing");
           next = await saveSelectedPlanAndFinish(
             supabase,
@@ -176,12 +208,30 @@ export default function OnboardingPage() {
         }
 
         setProfile(next);
-        // Legacy: services were already saved; resume at hours.
         if (next.onboarding_status === "services_confirmed") {
           setView("hours");
+          bootstrappedUserRef.current = sessionUserId;
+          setDraftReady(true);
           return;
         }
-        setView("website");
+
+        const draft = loadOnboardingDraft(sessionUserId);
+        if (draft) {
+          setWebsiteUrl(draft.websiteUrl);
+          setTenantId(draft.tenantId);
+          setStudio(draft.studio);
+          setStudioAutofill(draft.studioAutofill);
+          setServices(draft.services);
+          setHours(draft.hours);
+          setHoursAutofilled(draft.hoursAutofilled);
+          setHoursSourceHint(draft.hoursSourceHint);
+          setBookUrl(draft.bookUrl);
+          setView(draft.view);
+        } else {
+          setView("website");
+        }
+        bootstrappedUserRef.current = sessionUserId;
+        setDraftReady(true);
       } catch (err) {
         if (cancelled) {
           return;
@@ -192,13 +242,49 @@ export default function OnboardingPage() {
             : "Could not load your profile.",
         );
         setView("website");
+        setDraftReady(true);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [authReady, router, session, supabase]);
+  }, [authReady, router, session, sessionUserId, supabase]);
+
+  useEffect(() => {
+    if (!draftReady || !sessionUserId) {
+      return;
+    }
+    const persistedView = toPersistedView(view);
+    if (!persistedView) {
+      return;
+    }
+    saveOnboardingDraft(sessionUserId, {
+      view: persistedView,
+      websiteUrl,
+      tenantId,
+      studio,
+      studioAutofill,
+      services,
+      hours,
+      hoursAutofilled,
+      hoursSourceHint,
+      bookUrl,
+    });
+  }, [
+    bookUrl,
+    draftReady,
+    hours,
+    hoursAutofilled,
+    hoursSourceHint,
+    services,
+    sessionUserId,
+    studio,
+    studioAutofill,
+    tenantId,
+    view,
+    websiteUrl,
+  ]);
 
   async function ensureTenant(): Promise<string> {
     if (!supabase || !session) {
@@ -223,10 +309,24 @@ export default function OnboardingPage() {
 
   function applyEnrichment(result: OnboardingEnrichmentResult | null) {
     const places = result?.places_details;
+    const profile = result?.salon_profile;
+    const catalog = result?.service_catalog;
     const nextStudio: StudioDraft = {
-      name: places?.name?.trim() || "",
-      location: places?.formatted_address?.trim() || "",
-      phone: places?.phone?.trim() || "",
+      name:
+        places?.name?.trim() ||
+        profile?.business_name?.trim() ||
+        catalog?.business_name?.trim() ||
+        "",
+      location:
+        places?.formatted_address?.trim() ||
+        profile?.address?.trim() ||
+        catalog?.address?.trim() ||
+        "",
+      phone:
+        places?.phone?.trim() ||
+        profile?.phone?.trim() ||
+        catalog?.phone?.trim() ||
+        "",
     };
     setStudio(nextStudio);
     setStudioAutofill({
@@ -235,25 +335,28 @@ export default function OnboardingPage() {
       phone: Boolean(nextStudio.phone),
     });
 
-    const items = result?.service_catalog?.items ?? [];
+    const items = catalog?.items ?? [];
     setServices(items.length > 0 ? catalogToEditable(items) : []);
 
     const fromPlaces = Boolean(places?.weekday_text?.length);
+    const profileHours =
+      profile?.business_hours ?? catalog?.business_hours ?? null;
     const fromProfile = Boolean(
-      result?.salon_profile?.business_hours &&
-        Object.keys(result.salon_profile.business_hours).length > 0,
+      profileHours && Object.keys(profileHours).length > 0,
     );
     const foundHours = fromPlaces || fromProfile;
     setHours(
       hoursFromEnrichment({
         weekdayText: places?.weekday_text,
-        profileHours: result?.salon_profile?.business_hours,
+        profileHours,
       }),
     );
     setHoursAutofilled(foundHours);
     setHoursSourceHint(
       foundHours
-        ? "Auto-filled from Google. Toggle to adjust."
+        ? fromPlaces
+          ? "Auto-filled from Google. Toggle to adjust."
+          : "Auto-filled from your website. Toggle to adjust."
         : "We couldn’t find hours online. Set them manually.",
     );
   }
@@ -276,6 +379,7 @@ export default function OnboardingPage() {
     setEnrichEvents([]);
     setEnrichResult(null);
     setError(null);
+    setView("importing");
     enrichAbortRef.current?.abort();
     const controller = new AbortController();
     enrichAbortRef.current = controller;
@@ -312,6 +416,7 @@ export default function OnboardingPage() {
           ? err.message
           : "Website import failed. Try again or enter details manually.",
       );
+      setView("website");
     } finally {
       setBusy(false);
       setEnrichPreparing(false);
@@ -388,7 +493,6 @@ export default function OnboardingPage() {
         session.access_token,
         toBusinessHoursPayload(hours),
       );
-      // Legacy path already has services saved — finish onboarding.
       if (profile?.onboarding_status === "services_confirmed") {
         const next = await saveSelectedPlanAndFinish(
           supabase,
@@ -396,6 +500,9 @@ export default function OnboardingPage() {
           "free",
         );
         setProfile(next);
+        if (sessionUserId) {
+          clearOnboardingDraft(sessionUserId);
+        }
         router.replace("/dashboard");
         return;
       }
@@ -435,7 +542,15 @@ export default function OnboardingPage() {
         "free",
       );
       setProfile(next);
-      router.replace("/dashboard");
+
+      try {
+        const link = await getTenantBookLink(id, session.access_token);
+        setBookUrl(buildBookUrl(link.public_slug));
+      } catch {
+        setBookUrl(null);
+      }
+
+      setView("done");
     } catch (err) {
       setError(
         err instanceof SignupApiError || err instanceof ProfileApiError
@@ -447,38 +562,38 @@ export default function OnboardingPage() {
     }
   }
 
-  const progressStep: 1 | 2 | 3 | null =
-    view === "studio" ? 1 : view === "hours" ? 2 : view === "services" ? 3 : null;
+  function handleHoursSubmit(event: FormEvent) {
+    event.preventDefault();
+    void handleSaveHours();
+  }
 
-  const fillShell =
-    view === "studio" || view === "hours" || view === "services";
+  function handleServicesSubmit(event: FormEvent) {
+    event.preventDefault();
+    void handleSaveServices();
+  }
+
+  const isBusy = busy || tenantBusy;
 
   return (
-    <AuthShell fill={fillShell}>
-      <div className="onboarding-topbar">
-        <AuthBrandHeader />
-        {progressStep ? <OnboardingProgress current={progressStep} /> : null}
-      </div>
-
+    <OnboardingShell>
       {view === "loading" || view === "finishing" ? (
-        <p className="auth-subtitle">
-          {view === "finishing"
-            ? "Finishing your setup…"
-            : "Loading your onboarding…"}
-        </p>
-      ) : null}
-
-      {error && view !== "website" && view !== "studio" && view !== "hours" && view !== "services" ? (
-        <p className="auth-error">{error}</p>
+        <div className="ob-screen">
+          <div className="ob-loading-area">
+            <div className="ob-spinner" aria-hidden />
+            <div className="ob-loading-text">
+              {view === "finishing"
+                ? "Finishing your setup…"
+                : "Loading your onboarding…"}
+            </div>
+            {error ? <p className="ob-msg ob-msg-error">{error}</p> : null}
+          </div>
+        </div>
       ) : null}
 
       {view === "website" ? (
         <WebsiteImportStep
           url={websiteUrl}
-          busy={busy || tenantBusy}
-          preparing={enrichPreparing}
-          events={enrichEvents}
-          result={enrichResult}
+          busy={isBusy}
           error={error}
           onUrlChange={setWebsiteUrl}
           onSubmit={() => {
@@ -488,11 +603,20 @@ export default function OnboardingPage() {
         />
       ) : null}
 
+      {view === "importing" ? (
+        <OnboardingImportProgress
+          busy={busy}
+          preparing={enrichPreparing}
+          events={enrichEvents}
+          result={enrichResult}
+        />
+      ) : null}
+
       {view === "studio" ? (
         <StudioStep
           studio={studio}
           autofilled={studioAutofill}
-          busy={busy || tenantBusy}
+          busy={isBusy}
           error={error}
           onChange={(next) => {
             setStudioAutofill((prev) => ({
@@ -515,38 +639,105 @@ export default function OnboardingPage() {
       ) : null}
 
       {view === "hours" ? (
-        <BusinessHoursEditor
-          hours={hours}
-          busy={busy || tenantBusy}
-          error={error}
-          sourceHint={hoursSourceHint}
-          hoursAutofilled={hoursAutofilled}
-          onChange={setHours}
-          onSubmit={() => {
-            void handleSaveHours();
-          }}
-          onBack={() => {
-            setError(null);
-            setView("studio");
-          }}
-        />
+        <form className="ob-screen" onSubmit={handleHoursSubmit}>
+          <OnboardingStepHeader
+            stepIndex={2}
+            busy={isBusy}
+            onBack={() => {
+              setError(null);
+              setView("studio");
+            }}
+          />
+          <div className="ob-screen-scroll">
+            <h2 className="ob-title">Business hours</h2>
+            <p className="ob-sub">
+              When are you available for appointments?
+            </p>
+            {hoursSourceHint ? (
+              <div
+                className={
+                  hoursAutofilled ? "ob-hint is-ok" : "ob-hint"
+                }
+                style={{ marginBottom: 16, marginTop: 0 }}
+              >
+                {hoursSourceHint}
+              </div>
+            ) : null}
+            <BusinessHoursEditor
+              layout="fields"
+              hours={hours}
+              busy={isBusy}
+              error={error}
+              hoursAutofilled={hoursAutofilled}
+              onChange={setHours}
+              onSubmit={() => {
+                void handleSaveHours();
+              }}
+              onBack={() => undefined}
+            />
+          </div>
+          <div className="ob-actions">
+            <button
+              type="submit"
+              className="ob-btn-primary"
+              disabled={isBusy}
+            >
+              {isBusy ? "Saving…" : "Continue"}
+            </button>
+          </div>
+        </form>
       ) : null}
 
       {view === "services" ? (
-        <ServicesEditor
-          services={services}
-          busy={busy || tenantBusy}
-          error={error}
-          onChange={setServices}
-          onSubmit={() => {
-            void handleSaveServices();
-          }}
-          onBack={() => {
-            setError(null);
-            setView("hours");
+        <form className="ob-screen" onSubmit={handleServicesSubmit}>
+          <OnboardingStepHeader
+            stepIndex={3}
+            busy={isBusy}
+            onBack={() => {
+              setError(null);
+              setView("hours");
+            }}
+          />
+          <div className="ob-screen-scroll">
+            <h2 className="ob-title">Your services</h2>
+            <p className="ob-sub">
+              Select the services you offer, or add your own.
+            </p>
+            <ServicesEditor
+              layout="fields"
+              services={services}
+              busy={isBusy}
+              error={error}
+              onChange={setServices}
+              onSubmit={() => {
+                void handleSaveServices();
+              }}
+              onBack={() => undefined}
+            />
+          </div>
+          <div className="ob-actions">
+            <button
+              type="submit"
+              className="ob-btn-primary"
+              disabled={isBusy}
+            >
+              {isBusy ? "Saving…" : "Continue"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {view === "done" ? (
+        <OnboardingDoneStep
+          bookUrl={bookUrl}
+          onGoDashboard={() => {
+            if (sessionUserId) {
+              clearOnboardingDraft(sessionUserId);
+            }
+            router.replace("/dashboard");
           }}
         />
       ) : null}
-    </AuthShell>
+    </OnboardingShell>
   );
 }

@@ -349,6 +349,44 @@ def test_split_oversized_page_near_target_and_preserves_text() -> None:
         assert line in joined
 
 
+def test_split_oversized_single_page_menu_without_blank_lines() -> None:
+    """Mega menus often extract as one newline-separated block, not paragraphs."""
+    lines = [f"Service {i} ${20 + (i % 40)}" for i in range(120)]
+    text = "\n".join(lines)
+    parts = _split_oversized_page(text, target_items=20)
+    assert len(parts) >= 5
+    assert all(count_price_signals(part) <= 20 for part in parts)
+    assert sum(count_price_signals(part) for part in parts) == 120
+
+
+def test_split_oversized_hard_splits_single_dense_line() -> None:
+    text = " · ".join(f"Cut{i} ${30 + i}" for i in range(60))
+    parts = _split_oversized_page(text, target_items=20)
+    assert len(parts) == 3
+    assert sum(count_price_signals(part) for part in parts) == 60
+
+
+def test_chunks_adaptive_max_keeps_dense_single_page_split() -> None:
+    dense_lines = [f"Service {i} ${20 + (i % 50)}" for i in range(200)]
+    result = KnowledgeFetchResult(
+        root_url="https://example.test/",
+        pages=[
+            FetchedPage(
+                url="https://example.test/menu",
+                page_type="services",
+                text="\n".join(dense_lines),
+                ok=True,
+                priority=100,
+            )
+        ],
+    )
+    # Adaptive max should keep ~20 signals/chunk instead of remashing into 10.
+    chunks = result.chunks(target_items_per_chunk=20, max_chunks=None)
+    assert len(chunks) >= 10
+    assert max(count_price_signals(chunk) for chunk in chunks) <= 25
+    assert sum(count_price_signals(chunk) for chunk in chunks) == 200
+
+
 def test_chunks_clamps_to_max_chunks() -> None:
     pages = [
         FetchedPage(
@@ -464,3 +502,73 @@ def test_discover_rejects_private_literal_root() -> None:
     assert discovery.candidate_pages == []
     assert any("unable to read website" in w.lower() for w in discovery.warnings)
     assert fetch_salon_knowledge("http://169.254.169.254/latest/meta-data/") is None
+
+
+def test_html_keeps_footer_and_json_ld_contact() -> None:
+    from app.db.website_crawler import _html_to_text_and_contact
+
+    html = """
+    <html>
+      <head>
+        <script type="application/ld+json">
+        {
+          "@type": "HairSalon",
+          "name": "Studio Lauren",
+          "telephone": "(555) 123-4567",
+          "address": {
+            "@type": "PostalAddress",
+            "streetAddress": "123 Main St",
+            "addressLocality": "Austin",
+            "addressRegion": "TX",
+            "postalCode": "78701"
+          }
+        }
+        </script>
+      </head>
+      <body>
+        <nav>Home Services</nav>
+        <main><h1>Menu</h1><p>Women's Haircut $40</p><p>Blow dry $30</p></main>
+        <footer>Visit us at 456 Side Ave, Austin, TX 78702 · (555) 999-0000</footer>
+      </body>
+    </html>
+    """
+    text, contact = _html_to_text_and_contact(html)
+    # Body stays menu-focused; contact is returned separately for one-shot merge injection.
+    assert "Women's Haircut $40" in text
+    assert "Blow dry $30" in text
+    assert "STRUCTURED_CONTACT" not in text
+    assert "FOOTER" not in text
+    assert "456 Side Ave" not in text
+    assert contact.business_name == "Studio Lauren"
+    assert contact.phone == "(555) 123-4567"
+    assert contact.address is not None
+    assert "123 Main St" in contact.address
+    assert "Austin" in contact.address
+
+
+def test_page_body_budget_prefers_menu_over_footer_noise() -> None:
+    from app.db.website_crawler import FetchedPage, KnowledgeFetchResult, PageContact
+
+    menu = "\n".join([f"Service {i} ${20 + i}" for i in range(80)])
+    pages = [
+        FetchedPage(
+            url="https://example.com/services",
+            page_type="services",
+            text=menu,
+            ok=True,
+            priority=90,
+        )
+        for _ in range(8)
+    ]
+    result = KnowledgeFetchResult(
+        root_url="https://example.com",
+        pages=pages,
+        contact=PageContact(
+            business_name="Studio Lauren",
+            phone="(555) 123-4567",
+            address="123 Main St, Austin, TX 78701",
+        ),
+    )
+    combined = result.combined_text
+    assert "Service 0 $20" in combined
+    assert combined.count("Service ") >= 40

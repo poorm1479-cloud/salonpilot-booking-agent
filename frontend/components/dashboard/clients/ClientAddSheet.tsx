@@ -2,22 +2,24 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { ClientFormInput, SalonClient } from "@/lib/clients-api";
+import type { ClientFormInput, ClientTag } from "@/lib/clients-api";
 
 type ClientAddSheetProps = {
   open: boolean;
-  mode: "create" | "edit";
-  initialClient?: SalonClient | null;
   saving: boolean;
   error: string | null;
   onClose: () => void;
   onSubmit: (input: ClientFormInput) => void | Promise<void>;
 };
 
+const TAG_OPTIONS: { id: ClientTag; label: string }[] = [
+  { id: "vip", label: "VIP" },
+  { id: "new", label: "New" },
+  { id: "regular", label: "Regular" },
+];
+
 export function ClientAddSheet({
   open,
-  mode,
-  initialClient = null,
   saving,
   error,
   onClose,
@@ -27,26 +29,26 @@ export function ClientAddSheet({
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("+1 ");
+  const [email, setEmail] = useState("");
+  const [birthday, setBirthday] = useState("");
+  const [tags, setTags] = useState<ClientTag[]>([]);
   const [memo, setMemo] = useState("");
 
   useEffect(() => {
     if (!open) {
       return;
     }
-    if (mode === "edit" && initialClient) {
-      setName(initialClient.name);
-      setPhone(initialClient.phone || "+1 ");
-      setMemo(initialClient.memo);
-    } else {
-      setName("");
-      setPhone("+1 ");
-      setMemo("");
-    }
+    setName("");
+    setPhone("+1 ");
+    setEmail("");
+    setBirthday("");
+    setTags([]);
+    setMemo("");
     const frame = window.requestAnimationFrame(() => {
       nameRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, mode, initialClient]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -65,19 +67,18 @@ export function ClientAddSheet({
     return null;
   }
 
-  const title = mode === "edit" ? "Edit client" : "Add client";
-  const submitLabel = saving
-    ? "Saving…"
-    : mode === "edit"
-      ? "Save changes"
-      : "Save client";
+  function toggleTag(tag: ClientTag) {
+    setTags((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag],
+    );
+  }
 
   return (
     <div className="sp-sheet-root">
       <button
         type="button"
         className="sp-sheet-backdrop"
-        aria-label={mode === "edit" ? "Close edit client" : "Close add client"}
+        aria-label="Close add client"
         disabled={saving}
         onClick={onClose}
       />
@@ -89,7 +90,7 @@ export function ClientAddSheet({
       >
         <div className="sp-sheet-handle" aria-hidden />
         <header className="sp-sheet-header">
-          <h2 id={titleId}>{title}</h2>
+          <h2 id={titleId}>New Client</h2>
           <button
             type="button"
             className="sp-text-link"
@@ -104,10 +105,19 @@ export function ClientAddSheet({
           className="sp-sheet-form"
           onSubmit={(event) => {
             event.preventDefault();
+            const notes = memo.trim();
+            const preferences = notes
+              .split(/\n+/)
+              .map((item) => item.trim())
+              .filter(Boolean);
             void onSubmit({
               name: name.trim(),
               phone: phone.trim(),
-              memo: memo.trim(),
+              email: email.trim(),
+              birthday: birthday.trim(),
+              tags,
+              preferences,
+              memo: notes,
             });
           }}
         >
@@ -117,7 +127,7 @@ export function ClientAddSheet({
               ref={nameRef}
               name="name"
               autoComplete="name"
-              placeholder="Jane Smith"
+              placeholder="Full name"
               value={name}
               onChange={(event) => setName(event.target.value)}
               required
@@ -132,7 +142,7 @@ export function ClientAddSheet({
               type="tel"
               autoComplete="tel"
               inputMode="tel"
-              placeholder="415 555 0100"
+              placeholder="(555) 000-0000"
               value={phone}
               onChange={(event) => setPhone(event.target.value)}
               required
@@ -141,10 +151,55 @@ export function ClientAddSheet({
           </label>
 
           <label className="sp-field">
-            <span>Memo</span>
+            <span>Email</span>
+            <input
+              name="email"
+              type="email"
+              autoComplete="email"
+              placeholder="email@example.com"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              disabled={saving}
+            />
+          </label>
+
+          <label className="sp-field">
+            <span>Birthday</span>
+            <input
+              name="birthday"
+              type="date"
+              value={birthday}
+              onChange={(event) => setBirthday(event.target.value)}
+              disabled={saving}
+            />
+          </label>
+
+          <div className="sp-field">
+            <span>Tags</span>
+            <div className="sp-tag-select">
+              {TAG_OPTIONS.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  className={
+                    tags.includes(tag.id)
+                      ? "sp-tag-option is-selected"
+                      : "sp-tag-option"
+                  }
+                  disabled={saving}
+                  onClick={() => toggleTag(tag.id)}
+                >
+                  {tag.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="sp-field">
+            <span>Preferences / Notes</span>
             <textarea
               name="memo"
-              placeholder="Preferences, allergies, notes…"
+              placeholder="Style preferences, color history, allergies..."
               value={memo}
               onChange={(event) => setMemo(event.target.value)}
               rows={4}
@@ -172,7 +227,7 @@ export function ClientAddSheet({
                 phone.replace(/\D/g, "").replace(/^1/, "").length < 10
               }
             >
-              {submitLabel}
+              {saving ? "Saving…" : "Save Client"}
             </button>
           </div>
         </form>

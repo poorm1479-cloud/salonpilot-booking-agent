@@ -14,7 +14,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 import httpx
 from bs4 import BeautifulSoup
 
-from app.core.text_signals import count_price_signals
+from app.core.text_signals import count_price_signals, split_text_by_price_signals
 
 logger = logging.getLogger(__name__)
 
@@ -25,8 +25,11 @@ _MAX_TEXT_CHARS = 12000
 _PAGE_TIMEOUT_SECONDS = 5.0
 _HEAD_TIMEOUT_SECONDS = 3.0
 _MAX_REDIRECTS = 5
+_DEFAULT_TARGET_ITEMS_PER_CHUNK = 20
+_DEFAULT_MAX_CHUNKS_FLOOR = 10
+_DEFAULT_MAX_CHUNKS_CAP = 20
 _USER_AGENT = "BookingAgentOnboardingBot/1.0 (+https://localhost; skae)"
-_SUBSTANTIVE_PAGE_TYPES = frozenset({"pricing", "services", "menu", "treatments"})
+_SUBSTANTIVE_PAGE_TYPES = frozenset({"pricing", "services", "menu", "treatments", "contact"})
 _SOFT_PAGE_TYPES = frozenset({"home", "about"})
 
 # Extra blocks not always covered by ipaddress flags on every Python version.
@@ -57,6 +60,10 @@ _PATH_KEYWORDS = (
     "waxing",
     "rates",
     "about",
+    "contact",
+    "location",
+    "find-us",
+    "findus",
 )
 
 _NAV_TEXT_KEYWORDS = (
@@ -76,6 +83,9 @@ _NAV_TEXT_KEYWORDS = (
     "waxing",
     "rates",
     "about",
+    "contact",
+    "location",
+    "find us",
 )
 
 _HEURISTIC_PATHS = (
@@ -88,6 +98,10 @@ _HEURISTIC_PATHS = (
     "/prices",
     "/treatments",
     "/rates",
+    "/contact",
+    "/about",
+    "/location",
+    "/find-us",
 )
 
 _PAGE_TYPE_PRIORITY = {
@@ -95,6 +109,7 @@ _PAGE_TYPE_PRIORITY = {
     "services": 90,
     "menu": 85,
     "treatments": 80,
+    "contact": 70,
     "about": 20,
     "home": 10,
     "other": 5,
@@ -123,6 +138,17 @@ class DiscoveryResult:
 
 
 @dataclass(frozen=True)
+class PageContact:
+    business_name: str | None = None
+    phone: str | None = None
+    address: str | None = None
+
+    @property
+    def has_any(self) -> bool:
+        return bool(self.business_name or self.phone or self.address)
+
+
+@dataclass(frozen=True)
 class FetchedPage:
     url: str
     page_type: str
@@ -137,6 +163,7 @@ class KnowledgeFetchResult:
     root_url: str
     pages: list[FetchedPage] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    contact: PageContact | None = None
 
     @property
     def combined_text(self) -> str:
@@ -180,16 +207,18 @@ class KnowledgeFetchResult:
     def chunks(
         self,
         *,
-        target_items_per_chunk: int = 15,
-        max_chunks: int = 10,
+        target_items_per_chunk: int = _DEFAULT_TARGET_ITEMS_PER_CHUNK,
+        max_chunks: int | None = None,
     ) -> list[str]:
         """Group ok pages into chunks balanced by estimated service-item count.
 
         Pages are ordered the same way as ``combined_text`` (priority desc, URL).
         Packing uses ``count_price_signals`` rather than character length so each
         chunk tends toward similar AI output size. Oversized dense pages are
-        split by paragraph/price-line boundaries. If packing yields more than
-        ``max_chunks`` bins, neighboring bins are merged from the end.
+        split by paragraph/price-line boundaries, then by price-signal windows
+        if still too dense. When ``max_chunks`` is omitted, the cap grows with
+        detected price signals so a single huge menu is not remashed into one
+        oversized AI request.
         """
         ranked = sorted(
             (page for page in self.pages if page.ok and page.text.strip()),
@@ -200,7 +229,13 @@ class KnowledgeFetchResult:
 
         units = _build_chunk_units(ranked, target_items_per_chunk=target_items_per_chunk)
         bins = _bin_pack_units(units, target_items_per_chunk=target_items_per_chunk)
-        bins = _merge_bins_to_limit(bins, max_chunks=max_chunks)
+        total_signals = sum(unit.signals for unit in units)
+        effective_max = (
+            max_chunks
+            if max_chunks is not None
+            else _adaptive_max_chunks(total_signals, target_items_per_chunk)
+        )
+        bins = _merge_bins_to_limit(bins, max_chunks=effective_max)
         return [_format_units_chunk(group) for group in bins]
 
     @property
@@ -300,6 +335,17 @@ def _merge_bins_to_limit(
     return bins
 
 
+def _adaptive_max_chunks(total_signals: int, target_items_per_chunk: int) -> int:
+    """Grow chunk capacity with menu density, within a safe hard cap."""
+    target = max(1, int(target_items_per_chunk))
+    signals = max(0, int(total_signals))
+    needed = max(1, (signals + target - 1) // target)
+    return min(
+        _DEFAULT_MAX_CHUNKS_CAP,
+        max(_DEFAULT_MAX_CHUNKS_FLOOR, needed),
+    )
+
+
 def _split_page_blocks(page_text: str) -> list[str]:
     """Split page text on blank lines, else before lines that carry a price signal."""
     text = page_text or ""
@@ -322,30 +368,60 @@ def _split_page_blocks(page_text: str) -> list[str]:
 
 
 def _split_oversized_page(page_text: str, target_items: int) -> list[str]:
-    """Split a dense page into parts near ``target_items`` price signals each."""
-    blocks = _split_page_blocks(page_text)
-    if len(blocks) <= 1:
-        return [page_text.strip()] if page_text.strip() else []
+    """Split a dense page into parts near ``target_items`` price signals each.
 
+    Falls back to hard price-window splits when paragraph/line packing cannot
+    break a bloated block (common for single-page mega menus).
+    """
+    target = max(1, int(target_items))
+    text = (page_text or "").strip()
+    if not text:
+        return []
+
+    total_signals = count_price_signals(text)
+    if total_signals <= target:
+        return [text]
+
+    blocks = _split_page_blocks(text)
     parts: list[str] = []
     current: list[str] = []
     current_signals = 0
+
+    def flush() -> None:
+        nonlocal current, current_signals
+        if not current:
+            return
+        parts.append("\n\n".join(current))
+        current = []
+        current_signals = 0
+
     for block in blocks:
         signals = count_price_signals(block)
+        if signals > target:
+            flush()
+            parts.extend(split_text_by_price_signals(block, target))
+            continue
         if not current:
             current = [block]
             current_signals = signals
             continue
-        if current_signals + signals > target_items:
-            parts.append("\n\n".join(current))
+        if current_signals + signals > target:
+            flush()
             current = [block]
             current_signals = signals
             continue
         current.append(block)
         current_signals += signals
-    if current:
-        parts.append("\n\n".join(current))
-    return parts or [page_text.strip()]
+    flush()
+
+    # Final guard: any remaining overloaded part is hard-split by price windows.
+    refined: list[str] = []
+    for part in parts or [text]:
+        if count_price_signals(part) > target:
+            refined.extend(split_text_by_price_signals(part, target))
+        elif part.strip():
+            refined.append(part.strip())
+    return refined or [text]
 
 
 def _format_units_chunk(units: list[_ChunkUnit]) -> str:
@@ -533,6 +609,7 @@ def fetch_salon_knowledge(
                 return None
 
             pages: list[FetchedPage] = []
+            merged_contact: PageContact | None = None
             total = len(discovery.candidate_pages)
             for index, candidate in enumerate(discovery.candidate_pages, start=1):
                 if on_progress is not None:
@@ -571,7 +648,8 @@ def fetch_salon_knowledge(
                     continue
 
                 html = response.text
-                text = _html_to_text(html)
+                text, page_contact = _html_to_text_and_contact(html)
+                merged_contact = _merge_page_contact(merged_contact, page_contact)
                 likely_js = len(text.strip()) < 300 and _looks_like_spa(html, text)
                 if likely_js:
                     logger.info(
@@ -605,12 +683,14 @@ def fetch_salon_knowledge(
                 root_url=normalized,
                 pages=pages,
                 warnings=list(discovery.warnings),
+                contact=merged_contact,
             )
             if not result.has_content:
                 return KnowledgeFetchResult(
                     root_url=normalized,
                     pages=pages,
                     warnings=[*discovery.warnings, "No usable text extracted from pages"],
+                    contact=merged_contact,
                 )
 
             _cache[normalized] = (now, result)
@@ -689,6 +769,8 @@ def _infer_page_type(url: str) -> str:
         return "menu"
     if "service" in path:
         return "services"
+    if any(token in path for token in ("contact", "location", "find-us", "findus")):
+        return "contact"
     if "about" in path:
         return "about"
     if path in ("", "/"):
@@ -1025,9 +1107,183 @@ def _looks_like_spa(html: str, text: str) -> bool:
 
 
 def _html_to_text(html: str) -> str:
+    text, _ = _html_to_text_and_contact(html)
+    return text
+
+
+def _html_to_text_and_contact(html: str) -> tuple[str, PageContact]:
+    """Return menu/body text plus contact facts extracted out-of-band.
+
+    Contact/footer content is intentionally NOT embedded into every page body.
+    Those blocks used to consume the shared merge budget and truncate services.
+    """
     soup = BeautifulSoup(html or "", "html.parser")
+    contact = _contact_from_json_ld(soup)
+
+    footer_chunks: list[str] = []
+    for footer in soup.find_all("footer"):
+        footer_chunks.append(footer.get_text(separator="\n"))
+
+    # Drop chrome; keep body focused on services/menu copy.
     for tag in soup(["script", "style", "noscript", "svg", "nav", "footer"]):
         tag.decompose()
-    text = soup.get_text(separator="\n")
-    lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
+
+    body_text = _normalize_visible_text(soup.get_text(separator="\n"))
+    footer_text = _normalize_visible_text("\n".join(footer_chunks))
+    contact = _enrich_contact_from_text(
+        contact,
+        "\n".join([footer_text, body_text[:2500]]),
+    )
+    return body_text, contact
+
+
+def _normalize_visible_text(text: str) -> str:
+    lines = [re.sub(r"\s+", " ", line).strip() for line in (text or "").splitlines()]
     return "\n".join(line for line in lines if line)
+
+
+def _merge_page_contact(
+    current: PageContact | None,
+    incoming: PageContact | None,
+) -> PageContact | None:
+    if current is None:
+        return incoming
+    if incoming is None:
+        return current
+    return PageContact(
+        business_name=current.business_name or incoming.business_name,
+        phone=current.phone or incoming.phone,
+        address=current.address or incoming.address,
+    )
+
+
+def _contact_from_json_ld(soup: BeautifulSoup) -> PageContact:
+    import json
+
+    names: list[str] = []
+    phones: list[str] = []
+    addresses: list[str] = []
+
+    for script in soup.find_all("script"):
+        script_type = (script.get("type") or "").lower()
+        if "ld+json" not in script_type:
+            continue
+        raw = (script.string or script.get_text() or "").strip()
+        if not raw:
+            continue
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            continue
+        for node in _walk_json_ld(payload):
+            if not isinstance(node, dict):
+                continue
+            types = node.get("@type")
+            type_names = (
+                [types]
+                if isinstance(types, str)
+                else [item for item in types if isinstance(item, str)]
+                if isinstance(types, list)
+                else []
+            )
+            lowered = {name.lower() for name in type_names}
+            interesting = lowered & {
+                "localbusiness",
+                "hairsalon",
+                "beautysalon",
+                "healthandbeautybusiness",
+                "organization",
+                "store",
+            }
+            if not interesting and "address" not in node and "telephone" not in node:
+                continue
+            name = node.get("name")
+            if isinstance(name, str) and name.strip():
+                names.append(name.strip())
+            phone = node.get("telephone") or node.get("phone")
+            if isinstance(phone, str) and phone.strip():
+                phones.append(phone.strip())
+            address = _format_postal_address(node.get("address"))
+            if address:
+                addresses.append(address)
+
+    return PageContact(
+        business_name=names[0] if names else None,
+        phone=phones[0] if phones else None,
+        address=addresses[0] if addresses else None,
+    )
+
+
+def _walk_json_ld(payload: Any) -> list[Any]:
+    if isinstance(payload, list):
+        nodes: list[Any] = []
+        for item in payload:
+            nodes.extend(_walk_json_ld(item))
+        return nodes
+    if not isinstance(payload, dict):
+        return []
+    nodes = [payload]
+    graph = payload.get("@graph")
+    if isinstance(graph, list):
+        for item in graph:
+            nodes.extend(_walk_json_ld(item))
+    return nodes
+
+
+def _format_postal_address(value: Any) -> str | None:
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned or None
+    if not isinstance(value, dict):
+        return None
+    parts = [
+        value.get("streetAddress"),
+        value.get("addressLocality"),
+        value.get("addressRegion"),
+        value.get("postalCode"),
+    ]
+    cleaned = [str(part).strip() for part in parts if isinstance(part, str) and part.strip()]
+    if not cleaned:
+        return None
+    # "street, city, region postal"
+    if len(cleaned) >= 3:
+        head = ", ".join(cleaned[:-1])
+        return f"{head} {cleaned[-1]}".strip()
+    return ", ".join(cleaned)
+
+
+_PHONE_RE = re.compile(
+    r"(?:\+?1[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}"
+)
+_STREET_ADDRESS_RE = re.compile(
+    r"\b\d{1,6}\s+[A-Za-z0-9][A-Za-z0-9.'\- ]{1,60}\b"
+    r"(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|"
+    r"Drive|Dr\.?|Lane|Ln\.?|Way|Court|Ct\.?|Place|Pl\.?|"
+    r"Terrace|Ter\.?|Circle|Cir\.?|Highway|Hwy\.?)\b"
+    r"(?:[^\n,]{0,40},\s*[A-Za-z .'-]{2,40},\s*[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?)?",
+    re.IGNORECASE,
+)
+
+
+def _enrich_contact_from_text(contact: PageContact, text: str) -> PageContact:
+    phone = contact.phone
+    address = contact.address
+    if not phone:
+        match = _PHONE_RE.search(text or "")
+        if match:
+            phone = match.group(0).strip()
+    if not address:
+        # Street/city/state often sit on separate lines (e.g. <br>-separated
+        # footer blocks); flatten line breaks to commas so the regex's
+        # comma-delimited city/state group can still match across them.
+        flattened = re.sub(r",?\s*\n+\s*", ", ", text or "")
+        match = _STREET_ADDRESS_RE.search(flattened)
+        if match:
+            address = re.sub(r"\s+", " ", match.group(0)).strip(" ,")
+    if phone == contact.phone and address == contact.address:
+        return contact
+    return PageContact(
+        business_name=contact.business_name,
+        phone=phone,
+        address=address,
+    )

@@ -105,7 +105,7 @@ async def enrich_salon_onboarding_stream(
     if places_payload is not None:
         places_context = places_payload.model_dump(mode="json")
     else:
-        places_context = request.serp_result.model_dump(mode="json")
+        places_context = _sanitize_serp_context(request.serp_result)
 
     bundle: SkaeBundle | None = None
     async for event in _run_skae(
@@ -131,7 +131,14 @@ async def enrich_salon_onboarding_stream(
             sources_used.append(source)
 
     salon_profile = None
-    if bundle.catalog.items or bundle.catalog.description:
+    if (
+        bundle.catalog.items
+        or bundle.catalog.description
+        or bundle.catalog.business_name
+        or bundle.catalog.phone
+        or bundle.catalog.address
+        or bundle.catalog.business_hours
+    ):
         salon_profile = catalog_to_salon_profile(bundle.catalog)
 
     result = OnboardingEnrichmentResult(
@@ -294,7 +301,24 @@ async def _run_skae(
         message="Merging page text for AI extraction…",
     )
     merged_text = fetch_result.combined_text
-    text_chunks = fetch_result.chunks(target_items_per_chunk=15, max_chunks=10)
+    if fetch_result.contact and fetch_result.contact.has_any:
+        contact_block = _format_crawl_contact(fetch_result.contact)
+        merged_text = f"{contact_block}\n\n{merged_text}".strip()
+    text_chunks = fetch_result.chunks(
+        target_items_per_chunk=20,
+        max_chunks=None,
+    )
+    # Inject contact once (first chunk only) so it does not dilute every AI request.
+    if fetch_result.contact and fetch_result.contact.has_any and text_chunks:
+        contact_block = _format_crawl_contact(fetch_result.contact)
+        text_chunks = [
+            (
+                f"{contact_block}\n\n{chunk}".strip()
+                if index == 0
+                else chunk
+            )
+            for index, chunk in enumerate(text_chunks)
+        ]
     pages_used = fetch_result.pages_used
     sources_used.append("merge")
     yield EnrichStageEvent(
@@ -317,6 +341,7 @@ async def _run_skae(
             pages_used=pages_used,
             warnings=["AI extraction is not configured", *warnings],
         )
+        catalog = _apply_crawl_contact(catalog, fetch_result.contact)
         yield SkaeBundle(
             catalog=catalog,
             pages_used=pages_used,
@@ -379,6 +404,7 @@ async def _run_skae(
 
     catalog = await extract_task
     warnings.extend([w for w in catalog.warnings if w not in warnings])
+    catalog = _apply_crawl_contact(catalog, fetch_result.contact)
 
     if catalog.items:
         sources_used.append("ai_analysis")
@@ -558,3 +584,61 @@ def _resolve_website_url(
     if serp.website and serp.website.strip():
         return serp.website.strip()
     return None
+
+
+_PLACEHOLDER_NAMES = frozenset({"salon", "unknown", "n/a", "na", "none", ""})
+_PLACEHOLDER_ADDRESSES = frozenset({"unknown", "n/a", "na", "none", ""})
+
+
+def _sanitize_serp_context(serp: PlaceSearchResult) -> dict[str, Any]:
+    """Drop placeholder Serp stubs so website-only import does not bias AI."""
+    context = serp.model_dump(mode="json")
+    name = str(context.get("name") or "").strip()
+    address = str(context.get("formatted_address") or "").strip()
+    if name.lower() in _PLACEHOLDER_NAMES:
+        context["name"] = None
+    if address.lower() in _PLACEHOLDER_ADDRESSES:
+        context["formatted_address"] = None
+    # Website-only flows often send lat/lng = 0; omit to avoid fake geo hints.
+    if context.get("lat") == 0 and context.get("lng") == 0:
+        context["lat"] = None
+        context["lng"] = None
+    return context
+
+
+def _format_crawl_contact(contact: Any) -> str:
+    lines = ["### STRUCTURED_CONTACT"]
+    if getattr(contact, "business_name", None):
+        lines.append(f"business_name: {contact.business_name}")
+    if getattr(contact, "phone", None):
+        lines.append(f"phone: {contact.phone}")
+    if getattr(contact, "address", None):
+        lines.append(f"address: {contact.address}")
+    return "\n".join(lines)
+
+
+def _apply_crawl_contact(
+    catalog: ServiceCatalog,
+    contact: Any | None,
+) -> ServiceCatalog:
+    """Fill gaps in AI contact fields from deterministic crawl/JSON-LD facts.
+
+    The crawl-extracted address comes from a structured JSON-LD/regex match
+    against the full page, while the AI only sees it secondhand inside one
+    chunk's text — so prefer the crawl address whenever it looks at least as
+    complete (more comma-separated parts, e.g. "street, city, state zip" vs
+    just "city"), not only when the AI field is empty.
+    """
+    if contact is None or not getattr(contact, "has_any", False):
+        return catalog
+    updates: dict[str, Any] = {}
+    if not catalog.business_name and getattr(contact, "business_name", None):
+        updates["business_name"] = contact.business_name
+    if not catalog.phone and getattr(contact, "phone", None):
+        updates["phone"] = contact.phone
+    contact_address = getattr(contact, "address", None)
+    if contact_address and contact_address.count(",") > (catalog.address or "").count(","):
+        updates["address"] = contact_address
+    if not updates:
+        return catalog
+    return catalog.model_copy(update=updates)

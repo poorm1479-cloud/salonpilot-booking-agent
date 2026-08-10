@@ -1,6 +1,5 @@
 "use client";
 
-import { Check } from "lucide-react";
 import { useMemo } from "react";
 
 import type {
@@ -16,11 +15,12 @@ type OnboardingImportProgressProps = {
   result?: OnboardingEnrichmentResult | null;
 };
 
-type ChecklistItem = {
-  id: string;
-  label: string;
-  status: "pending" | "active" | "done";
-};
+const LOADING_STEPS = [
+  { id: "connect", label: "Connecting to website" },
+  { id: "read", label: "Reading business info" },
+  { id: "services", label: "Detecting services" },
+  { id: "profile", label: "Setting up your profile" },
+] as const;
 
 const STAGE_ORDER: EnrichStage[] = [
   "places",
@@ -48,62 +48,70 @@ function completedStageCount(events: EnrichProgressEvent[]): number {
   return STAGE_ORDER.filter((stage) => done.has(stage)).length;
 }
 
-function buildChecklist(
+function latestAiChunkProgress(
+  events: EnrichProgressEvent[],
+): { current: number; total: number } | null {
+  let latest: { current: number; total: number } | null = null;
+  for (const event of events) {
+    if (event.type !== "stage" || event.stage !== "ai_extract") {
+      continue;
+    }
+    if (typeof event.total !== "number" || event.total <= 0) {
+      continue;
+    }
+    const current =
+      typeof event.current === "number" && event.current >= 0
+        ? event.current
+        : 0;
+    latest = {
+      current: Math.min(current, event.total),
+      total: event.total,
+    };
+  }
+  return latest;
+}
+
+function stepStatuses(
   events: EnrichProgressEvent[],
   preparing: boolean,
   busy: boolean,
   result: OnboardingEnrichmentResult | null | undefined,
-): ChecklistItem[] {
+): Array<"pending" | "active" | "done"> {
   const doneCount = completedStageCount(events);
-
-  const name = result?.places_details?.name?.trim() || null;
-  const phone = result?.places_details?.phone?.trim() || null;
-  const location = result?.places_details?.formatted_address?.trim() || null;
-  const hoursFound = Boolean(
-    result?.places_details?.weekday_text?.length ||
-      (result?.salon_profile?.business_hours &&
-        Object.keys(result.salon_profile.business_hours).length > 0),
+  // Map 6 enrich stages into 4 UI steps.
+  const mappedDone = Math.min(
+    LOADING_STEPS.length,
+    Math.floor((doneCount / STAGE_ORDER.length) * LOADING_STEPS.length),
   );
-  const serviceCount = result?.service_catalog?.items?.length ?? 0;
 
-  const pendingLabels = [
-    "Looking up studio name…",
-    "Looking up phone number…",
-    "Finding location…",
-    "Checking business hours…",
-    "Checking services…",
-  ];
-
-  const doneLabels = [
-    name ? "Studio name found" : "Studio name checked",
-    phone ? "Phone number found" : "Phone number checked",
-    location
-      ? `Location: ${location.split(",").slice(-2).join(",").trim() || location}`
-      : "Location checked",
-    hoursFound ? "Business hours found" : "Business hours checked",
-    serviceCount > 0
-      ? `${serviceCount} services found`
-      : "Services checked",
-  ];
-
-  return pendingLabels.map((pendingLabel, index) => {
-    let status: ChecklistItem["status"] = "pending";
+  return LOADING_STEPS.map((_, index) => {
     if (result) {
-      status = "done";
-    } else if (preparing && index === 0 && busy) {
-      status = "active";
-    } else if (doneCount > index) {
-      status = "done";
-    } else if (busy && doneCount === index) {
-      status = "active";
+      return "done";
     }
-
-    return {
-      id: `check-${index}`,
-      label: status === "done" ? doneLabels[index]! : pendingLabel,
-      status,
-    };
+    if (preparing && index === 0 && busy) {
+      return "active";
+    }
+    if (mappedDone > index) {
+      return "done";
+    }
+    if (busy && mappedDone === index) {
+      return "active";
+    }
+    return "pending";
   });
+}
+
+function serviceStepLabel(
+  baseLabel: string,
+  chunkProgress: { current: number; total: number } | null,
+  status: "pending" | "active" | "done",
+): string {
+  if (!chunkProgress || status === "pending") {
+    return baseLabel;
+  }
+  const current =
+    status === "done" ? chunkProgress.total : chunkProgress.current;
+  return `${baseLabel} (${current}/${chunkProgress.total})`;
 }
 
 export function OnboardingImportProgress({
@@ -112,44 +120,55 @@ export function OnboardingImportProgress({
   preparing = false,
   result = null,
 }: OnboardingImportProgressProps) {
-  const items = useMemo(
-    () => buildChecklist(events, preparing, busy, result),
+  const statuses = useMemo(
+    () => stepStatuses(events, preparing, busy, result),
     [busy, events, preparing, result],
   );
-
-  if (!busy && events.length === 0 && !result) {
-    return null;
-  }
+  const chunkProgress = useMemo(
+    () => latestAiChunkProgress(events),
+    [events],
+  );
 
   return (
-    <div className="onboarding-import-progress" aria-live="polite">
-      {busy ? (
-        <div className="onboarding-import-progress-spinner" aria-hidden />
-      ) : null}
-      <p className="onboarding-import-progress-title">
-        {preparing
-          ? "Preparing…"
-          : busy
-            ? "Importing…"
-            : "Import finished"}
-      </p>
-      <ol className="onboarding-import-checklist">
-        {items.map((item) => (
-          <li
-            key={item.id}
-            className={["onboarding-import-check", `is-${item.status}`].join(
-              " ",
-            )}
-          >
-            <span className="onboarding-import-check-mark" aria-hidden>
-              {item.status === "done" ? (
-                <Check size={13} strokeWidth={3} />
-              ) : null}
-            </span>
-            <span className="onboarding-import-check-label">{item.label}</span>
-          </li>
-        ))}
-      </ol>
+    <div className="ob-screen">
+      <div className="ob-loading-area" aria-live="polite">
+        {busy ? <div className="ob-spinner" aria-hidden /> : null}
+        <div className="ob-loading-text">
+          {preparing
+            ? "Preparing…"
+            : busy
+              ? "Importing your info..."
+              : "Import finished"}
+        </div>
+        <div className="ob-loading-sub">This usually takes a few seconds</div>
+
+        <div className="ob-loading-steps">
+          {LOADING_STEPS.map((step, index) => {
+            const status = statuses[index] ?? "pending";
+            const label =
+              step.id === "services"
+                ? serviceStepLabel(step.label, chunkProgress, status)
+                : step.label;
+            return (
+              <div
+                key={step.id}
+                className={
+                  status === "done"
+                    ? "ob-loading-step is-done"
+                    : status === "active"
+                      ? "ob-loading-step is-active"
+                      : "ob-loading-step"
+                }
+              >
+                <div className="ob-loading-step-icon">
+                  {status === "done" ? "✓" : index + 1}
+                </div>
+                <span>{label}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

@@ -325,6 +325,14 @@ export type TenantDetails = {
   tenant_id: string;
   name: string;
   twilio_phone_number: string | null;
+  public_slug?: string | null;
+};
+
+export type TenantBookLink = {
+  tenant_id: string;
+  name: string;
+  public_slug: string;
+  book_path: string;
 };
 
 export async function getTenant(
@@ -434,4 +442,56 @@ export async function bulkReplaceServices(
   }
 
   return (await response.json()) as BulkReplaceServicesResponse;
+}
+
+export async function getTenantBookLink(
+  tenantId: string,
+  accessToken: string,
+): Promise<TenantBookLink> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/tenants/${tenantId}/book-link`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+  } catch {
+    throw new SignupApiError(
+      "Network error: could not reach the backend at http://127.0.0.1:8000",
+    );
+  }
+
+  if (!response.ok) {
+    throw new SignupApiError(await parseErrorResponse(response), response.status);
+  }
+
+  return (await response.json()) as TenantBookLink;
+}
+
+export async function updateTenantPublicSlug(
+  tenantId: string,
+  accessToken: string,
+  publicSlug: string,
+): Promise<{ tenant_id: string; public_slug: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/tenants/${tenantId}/public-slug`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ public_slug: publicSlug }),
+    });
+  } catch {
+    throw new SignupApiError(
+      "Network error: could not reach the backend at http://127.0.0.1:8000",
+    );
+  }
+
+  if (!response.ok) {
+    throw new SignupApiError(await parseErrorResponse(response), response.status);
+  }
+
+  return (await response.json()) as { tenant_id: string; public_slug: string };
 }

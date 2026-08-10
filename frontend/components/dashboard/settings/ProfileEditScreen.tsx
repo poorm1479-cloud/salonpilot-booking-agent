@@ -14,6 +14,8 @@ import { getSupabase } from "@/lib/supabase";
 import {
   APPEARANCE_CHANGE_EVENT,
   COLOR_MODES,
+  DEFAULT_COLOR_MODE,
+  DEFAULT_THEME,
   THEMES,
   applyColorMode,
   applyTheme,
@@ -37,8 +39,8 @@ export function ProfileEditScreen() {
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [themeId, setThemeId] = useState<ThemeId>("warm-luxury");
-  const [colorMode, setColorMode] = useState<ColorMode>("light");
+  const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_THEME);
+  const [colorMode, setColorMode] = useState<ColorMode>(DEFAULT_COLOR_MODE);
 
   useEffect(() => {
     setDisplayNameValue(profile.display_name?.trim() || displayName);

@@ -18,6 +18,12 @@ type BusinessHoursEditorProps = {
   onChange: (hours: Record<DayKey, DayHoursRow>) => void;
   onSubmit: () => void;
   onBack: () => void;
+  /** `fields` omits form chrome so a parent can wrap the editor. */
+  layout?: "standalone" | "fields";
+  title?: string;
+  caption?: string | null;
+  submitLabel?: string;
+  backLabel?: string;
 };
 
 function openTimePicker(input: HTMLInputElement) {
@@ -39,6 +45,11 @@ export function BusinessHoursEditor({
   onChange,
   onSubmit,
   onBack,
+  layout = "standalone",
+  title = "Business hours",
+  caption = "Step 2 of 3",
+  submitLabel = "Next — Services",
+  backLabel = "Back",
 }: BusinessHoursEditorProps) {
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -60,102 +71,111 @@ export function BusinessHoursEditor({
         ? "We couldn’t find hours online. Set them manually."
         : null);
 
+  const fields = (
+    <>
+      {error ? <p className="auth-error">{error}</p> : null}
+
+      <div className="onboarding-hours-list">
+        {DAY_LABELS.map(({ key, label }) => {
+          const day = hours[key];
+          const open = !day.closed;
+          return (
+            <div key={key} className="onboarding-hours-row">
+              <div className="onboarding-hours-day">{label}</div>
+
+              {open ? (
+                <div className="onboarding-hours-times">
+                  <input
+                    className="auth-input onboarding-hours-time"
+                    type="time"
+                    disabled={busy}
+                    value={day.open}
+                    onChange={(event) =>
+                      updateDay(key, { open: event.target.value })
+                    }
+                    onClick={(event) => openTimePicker(event.currentTarget)}
+                    onFocus={(event) => openTimePicker(event.currentTarget)}
+                  />
+                  <span className="onboarding-hours-sep">—</span>
+                  <input
+                    className="auth-input onboarding-hours-time"
+                    type="time"
+                    disabled={busy}
+                    value={day.close}
+                    onChange={(event) =>
+                      updateDay(key, { close: event.target.value })
+                    }
+                    onClick={(event) => openTimePicker(event.currentTarget)}
+                    onFocus={(event) => openTimePicker(event.currentTarget)}
+                  />
+                </div>
+              ) : (
+                <div className="onboarding-hours-closed-label">Closed</div>
+              )}
+
+              <button
+                type="button"
+                className={
+                  open ? "onboarding-switch is-on" : "onboarding-switch"
+                }
+                role="switch"
+                aria-checked={open}
+                aria-label={
+                  open
+                    ? `${label} open. Tap to mark closed.`
+                    : `${label} closed. Tap to set hours.`
+                }
+                disabled={busy}
+                onClick={() => updateDay(key, { closed: !day.closed })}
+              >
+                <span className="onboarding-switch-knob" aria-hidden />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {bannerText ? (
+        <div
+          className={
+            hoursAutofilled
+              ? "onboarding-autofill-banner"
+              : "onboarding-autofill-banner is-warn"
+          }
+        >
+          {hoursAutofilled ? (
+            <CheckCircle2
+              className="onboarding-autofill-banner-icon"
+              size={18}
+              strokeWidth={2}
+              aria-hidden
+            />
+          ) : (
+            <CircleAlert
+              className="onboarding-autofill-banner-icon"
+              size={18}
+              strokeWidth={2}
+              aria-hidden
+            />
+          )}
+          <span>{bannerText}</span>
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (layout === "fields") {
+    return <div className="onboarding-hours-fields">{fields}</div>;
+  }
+
   return (
     <form className="auth-form auth-form-sticky" onSubmit={handleSubmit}>
       <div className="onboarding-form-scroll">
         <header className="auth-form-header">
-          <h2 className="auth-title">Business hours</h2>
-          <p className="onboarding-step-caption">Step 2 of 3</p>
+          <h2 className="auth-title">{title}</h2>
+          {caption ? <p className="onboarding-step-caption">{caption}</p> : null}
         </header>
-
-        {error ? <p className="auth-error">{error}</p> : null}
-
-        <div className="onboarding-hours-list">
-          {DAY_LABELS.map(({ key, label }) => {
-            const day = hours[key];
-            const open = !day.closed;
-            return (
-              <div key={key} className="onboarding-hours-row">
-                <div className="onboarding-hours-day">{label}</div>
-
-                {open ? (
-                  <div className="onboarding-hours-times">
-                    <input
-                      className="auth-input onboarding-hours-time"
-                      type="time"
-                      disabled={busy}
-                      value={day.open}
-                      onChange={(event) =>
-                        updateDay(key, { open: event.target.value })
-                      }
-                      onClick={(event) => openTimePicker(event.currentTarget)}
-                      onFocus={(event) => openTimePicker(event.currentTarget)}
-                    />
-                    <span className="onboarding-hours-sep">—</span>
-                    <input
-                      className="auth-input onboarding-hours-time"
-                      type="time"
-                      disabled={busy}
-                      value={day.close}
-                      onChange={(event) =>
-                        updateDay(key, { close: event.target.value })
-                      }
-                      onClick={(event) => openTimePicker(event.currentTarget)}
-                      onFocus={(event) => openTimePicker(event.currentTarget)}
-                    />
-                  </div>
-                ) : (
-                  <div className="onboarding-hours-closed-label">Closed</div>
-                )}
-
-                <button
-                  type="button"
-                  className={
-                    open ? "onboarding-switch is-on" : "onboarding-switch"
-                  }
-                  role="switch"
-                  aria-checked={open}
-                  aria-label={
-                    open
-                      ? `${label} open. Tap to mark closed.`
-                      : `${label} closed. Tap to set hours.`
-                  }
-                  disabled={busy}
-                  onClick={() => updateDay(key, { closed: !day.closed })}
-                >
-                  <span className="onboarding-switch-knob" aria-hidden />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {bannerText ? (
-          <div
-            className={
-              hoursAutofilled
-                ? "onboarding-autofill-banner"
-                : "onboarding-autofill-banner is-warn"
-            }
-          >
-            {hoursAutofilled ? (
-              <CheckCircle2
-                className="onboarding-autofill-banner-icon"
-                size={18}
-                strokeWidth={2}
-                aria-hidden
-              />
-            ) : (
-              <CircleAlert
-                className="onboarding-autofill-banner-icon"
-                size={18}
-                strokeWidth={2}
-                aria-hidden
-              />
-            )}
-            <span>{bannerText}</span>
-          </div>
-        ) : null}
+        {fields}
       </div>
 
       <div className="auth-form-actions onboarding-sticky-actions onboarding-actions-row">
@@ -165,14 +185,14 @@ export function BusinessHoursEditor({
           disabled={busy}
           onClick={onBack}
         >
-          Back
+          {backLabel}
         </button>
         <button
           type="submit"
           className="auth-btn auth-btn-primary"
           disabled={busy}
         >
-          {busy ? "Saving…" : "Next — Services"}
+          {busy ? "Saving…" : submitLabel}
         </button>
       </div>
     </form>

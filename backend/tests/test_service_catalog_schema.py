@@ -175,6 +175,10 @@ def test_catalog_to_salon_profile_moves_amenities_and_keeps_package_items() -> N
                 included_items=["Roots touch up", "Haircut", "Blow dry"],
             ),
         ],
+        business_name="Studio Lauren",
+        phone="(555) 123-4567",
+        address="123 Main St, Austin, TX",
+        business_hours={"Monday": "9:00 AM - 5:00 PM", "Sunday": "Closed"},
         extraction_confidence="medium",
         provider_used="openai",
     )
@@ -184,10 +188,36 @@ def test_catalog_to_salon_profile_moves_amenities_and_keeps_package_items() -> N
         "Color Refresh Package",
     ]
     assert profile.amenities == ["Complimentary coffee"]
+    assert profile.business_name == "Studio Lauren"
+    assert profile.phone == "(555) 123-4567"
+    assert profile.address == "123 Main St, Austin, TX"
+    assert profile.business_hours == {
+        "Monday": "9:00 AM - 5:00 PM",
+        "Sunday": "Closed",
+    }
     package = next(
         service for service in profile.services if service.service_type == "package"
     )
     assert package.included_items == ["Roots touch up", "Haircut", "Blow dry"]
+
+
+def test_service_catalog_drops_null_business_hours_days() -> None:
+    catalog = ServiceCatalog.model_validate(
+        {
+            "items": [{"name": "Cut", "price_min": 40, "price_max": 40}],
+            "business_hours": {
+                "Monday": "9:00 AM - 5:00 PM",
+                "Tuesday": None,
+                "Wednesday": "null",
+                "Thursday": "",
+                "Friday": "10:00 AM - 4:00 PM",
+            },
+        }
+    )
+    assert catalog.business_hours == {
+        "Monday": "9:00 AM - 5:00 PM",
+        "Friday": "10:00 AM - 4:00 PM",
+    }
 
 
 def test_classification_warnings_for_addon_and_package() -> None:

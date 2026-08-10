@@ -13,6 +13,8 @@ import { useRouter } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
 
 import { DashboardNav } from "@/components/dashboard/shell/DashboardNav";
+import { findExistingTenantId } from "@/lib/ensure-tenant";
+import { getTenantStudioName } from "@/lib/bookings-api";
 import { fetchMyProfile, type Profile } from "@/lib/profile-api";
 import { getSupabase } from "@/lib/supabase";
 
@@ -64,6 +66,7 @@ export function DashboardShell({ children }: DashboardShellProps) {
   const supabase = getSupabase();
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [studioName, setStudioName] = useState<string | null>(null);
   const [ready, setReady] = useState(() => !supabase);
 
   useEffect(() => {
@@ -113,6 +116,30 @@ export function DashboardShell({ children }: DashboardShellProps) {
     };
   }, [ready, router, session, supabase]);
 
+  useEffect(() => {
+    if (!supabase || !session || !profile) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const tenantId = await findExistingTenantId(supabase, session.user.id);
+        if (!tenantId || cancelled) {
+          return;
+        }
+        const name = await getTenantStudioName(supabase, tenantId);
+        if (!cancelled && name) {
+          setStudioName(name);
+        }
+      } catch {
+        // Keep the nav fallback label if tenant name cannot be loaded.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, session, supabase]);
+
   const refreshProfile = useCallback(async () => {
     if (!supabase || !session) {
       return;
@@ -160,6 +187,7 @@ export function DashboardShell({ children }: DashboardShellProps) {
         <div className="sp-shell">
           <DashboardNav
             initials={contextValue.initials}
+            studioName={studioName ?? contextValue.displayName}
             planLabel={planLabel}
           />
           <main className="sp-main">

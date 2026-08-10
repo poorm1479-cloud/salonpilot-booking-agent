@@ -23,6 +23,11 @@ from app.db.tenant_repository import (
     TenantRepository,
     TenantUpdateError,
 )
+from app.schemas.public_book import (
+    TenantBookLinkResponse,
+    UpdatePublicSlugRequest,
+    UpdatePublicSlugResponse,
+)
 from app.db.tenant_static_cache import (
     invalidate_onboarding_complete_cache,
     invalidate_tenant_catalog_cache,
@@ -53,6 +58,8 @@ logger = logging.getLogger(__name__)
 
 _IANA_TIMEZONES = available_timezones()
 _US_ZIP_RE = re.compile(r"\b(\d{5})(?:-\d{4})?\b")
+_PUBLIC_SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
+_SLUG_EDIT_ROLES = frozenset({"owner", "manager"})
 
 
 class CreateTenantRequest(BaseModel):
@@ -96,6 +103,7 @@ class GetTenantResponse(BaseModel):
     tenant_id: str
     name: str
     twilio_phone_number: str | None
+    public_slug: str | None = None
 
 
 def _extract_zip_from_address(address: str | None) -> str | None:
@@ -447,11 +455,104 @@ def get_tenant(
             detail="Tenant not found",
         )
 
+    book_link = tenant_repository.get_tenant_book_link(tenant_id)
+    public_slug = book_link[2] if book_link else None
+
     return GetTenantResponse(
         tenant_id=state.tenant_id,
         name=state.name,
         twilio_phone_number=state.twilio_phone_number,
+        public_slug=public_slug,
     )
+
+
+@router.get(
+    "/tenants/{tenant_id}/book-link",
+    response_model=TenantBookLinkResponse,
+)
+def get_tenant_book_link(
+    tenant_id: str,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+) -> TenantBookLinkResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+
+    book_link = tenant_repository.get_tenant_book_link(tenant_id)
+    if book_link is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        )
+    tenant_id_out, name, public_slug = book_link
+    return TenantBookLinkResponse(
+        tenant_id=tenant_id_out,
+        name=name,
+        public_slug=public_slug,
+        book_path=f"/book/{public_slug}",
+    )
+
+
+@router.patch(
+    "/tenants/{tenant_id}/public-slug",
+    response_model=UpdatePublicSlugResponse,
+)
+def update_tenant_public_slug(
+    tenant_id: str,
+    body: UpdatePublicSlugRequest,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+) -> UpdatePublicSlugResponse:
+    role = tenant_repository.get_member_role(auth_user_id, tenant_id)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+    if role not in _SLUG_EDIT_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only owners and managers can change the book link",
+        )
+
+    slug = body.public_slug.strip().lower()
+    if not _PUBLIC_SLUG_RE.match(slug) or not (2 <= len(slug) <= 32):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Slug must be 2–32 characters: lowercase letters, numbers, "
+                "and hyphens (cannot start or end with a hyphen)"
+            ),
+        )
+
+    try:
+        saved = tenant_repository.update_public_slug(tenant_id, slug)
+    except TenantNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        ) from exc
+    except TenantUpdateError as exc:
+        message = str(exc)
+        if message == "slug_taken":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That link is already taken",
+            ) from exc
+        if message == "slug_invalid":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid slug format",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to update book link",
+        ) from exc
+
+    return UpdatePublicSlugResponse(tenant_id=tenant_id, public_slug=saved)
 
 
 @router.post(

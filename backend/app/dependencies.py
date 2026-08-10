@@ -46,8 +46,12 @@ def _get_decision_engine() -> DecisionEngine:
 
 
 @lru_cache
-def _get_booking_repository() -> BookingRepository:
+def get_booking_repository() -> BookingRepository:
     return BookingRepository()
+
+
+# Backward-compatible alias used by orchestrator wiring.
+_get_booking_repository = get_booking_repository
 
 
 @lru_cache

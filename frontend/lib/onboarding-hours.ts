@@ -212,6 +212,112 @@ export function toBusinessHoursPayload(
   );
 }
 
+/** Load editor state from tenants.business_hours JSONB (API payload shape). */
+export function hoursFromBusinessHoursPayload(
+  payload: Record<string, unknown> | null | undefined,
+): Record<DayKey, DayHoursRow> {
+  const hours = defaultHours();
+  if (!payload || typeof payload !== "object") {
+    return hours;
+  }
+
+  let matched = 0;
+  for (const { key } of DAY_LABELS) {
+    if (!(key in payload)) {
+      continue;
+    }
+    const entry = payload[key];
+    if (entry === null) {
+      hours[key] = { closed: true, open: "09:00", close: "17:00" };
+      matched += 1;
+      continue;
+    }
+    if (typeof entry === "string") {
+      const parsed = parseDayRange(entry);
+      if (parsed) {
+        hours[key] = parsed;
+        matched += 1;
+      }
+      continue;
+    }
+    if (typeof entry === "object") {
+      const row = entry as Record<string, unknown>;
+      if (row.closed === true) {
+        hours[key] = { closed: true, open: "09:00", close: "17:00" };
+        matched += 1;
+        continue;
+      }
+      const open =
+        typeof row.open === "string" ? parseClockToken(row.open) : null;
+      const close =
+        typeof row.close === "string" ? parseClockToken(row.close) : null;
+      if (open && close && open < close) {
+        hours[key] = { closed: false, open, close };
+        matched += 1;
+      }
+    }
+  }
+
+  return matched > 0 ? hours : defaultHours();
+}
+
+function formatClock12(hhmm: string): string {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) {
+    return hhmm;
+  }
+  let hour = Number(match[1]);
+  const minute = match[2];
+  if (!Number.isFinite(hour) || hour < 0 || hour > 23) {
+    return hhmm;
+  }
+  const meridiem = hour >= 12 ? "PM" : "AM";
+  hour = hour % 12;
+  if (hour === 0) {
+    hour = 12;
+  }
+  return minute === "00" ? `${hour}:00 ${meridiem}` : `${hour}:${minute} ${meridiem}`;
+}
+
+/** Compact subtitle for Settings hub, e.g. "Mon–Fri · 9:00 AM – 5:00 PM". */
+export function summarizeBusinessHours(
+  hours: Record<DayKey, DayHoursRow>,
+): string {
+  const openDays = DAY_LABELS.filter(({ key }) => !hours[key].closed);
+  if (openDays.length === 0) {
+    return "No open days set";
+  }
+
+  const ranges: string[] = [];
+  let rangeStart = 0;
+  while (rangeStart < openDays.length) {
+    let rangeEnd = rangeStart;
+    while (
+      rangeEnd + 1 < openDays.length &&
+      DAY_LABELS.findIndex((d) => d.key === openDays[rangeEnd + 1]!.key) ===
+        DAY_LABELS.findIndex((d) => d.key === openDays[rangeEnd]!.key) + 1
+    ) {
+      rangeEnd += 1;
+    }
+    const startLabel = openDays[rangeStart]!.label;
+    const endLabel = openDays[rangeEnd]!.label;
+    ranges.push(
+      rangeStart === rangeEnd ? startLabel : `${startLabel}–${endLabel}`,
+    );
+    rangeStart = rangeEnd + 1;
+  }
+
+  const timeKeys = new Set(
+    openDays.map(({ key }) => `${hours[key].open}|${hours[key].close}`),
+  );
+  const daySpan = ranges.join(", ");
+  if (timeKeys.size === 1) {
+    const sample = hours[openDays[0]!.key];
+    return `${daySpan} · ${formatClock12(sample.open)} – ${formatClock12(sample.close)}`;
+  }
+  return `${daySpan} · Hours vary`;
+}
+
 export function validateHours(
   hours: Record<DayKey, DayHoursRow>,
 ): string | null {

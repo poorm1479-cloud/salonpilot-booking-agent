@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
-import type { BookingTone } from "@/components/dashboard/mock/demo-data";
+import type { BookingTone } from "@/lib/bookings-api";
 
 export type DayBookingMeta = {
   count: number;

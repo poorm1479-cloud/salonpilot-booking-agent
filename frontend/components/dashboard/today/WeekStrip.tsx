@@ -2,13 +2,17 @@
 
 import { useEffect, useRef } from "react";
 
-type WeekDay = {
+import type { BookingTone, DayBookingMeta } from "@/lib/bookings-api";
+import { dateKeyFromLocalDate } from "@/lib/bookings-api";
+
+export type WeekDay = {
   key: string;
   label: string;
   dayNum: number;
   date: Date;
   selected: boolean;
   today: boolean;
+  tones: BookingTone[];
 };
 
 type WeekStripProps = {
@@ -17,7 +21,6 @@ type WeekStripProps = {
 };
 
 export function WeekStrip({ days, onSelect }: WeekStripProps) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -34,12 +37,7 @@ export function WeekStrip({ days, onSelect }: WeekStripProps) {
 
   return (
     <div className="sp-week-strip-wrap">
-      <div
-        ref={scrollerRef}
-        className="sp-week-strip"
-        role="tablist"
-        aria-label="Dates"
-      >
+      <div className="sp-week-strip" role="tablist" aria-label="Dates">
         {days.map((day) => (
           <button
             key={day.key}
@@ -58,6 +56,16 @@ export function WeekStrip({ days, onSelect }: WeekStripProps) {
           >
             <span className="sp-week-label">{day.label}</span>
             <span className="sp-week-num">{day.dayNum}</span>
+            <span className="sp-week-dots" aria-hidden>
+              {day.tones.length > 0
+                ? day.tones.map((tone, index) => (
+                    <i
+                      key={`${tone}-${index}`}
+                      className={`sp-week-dot is-${tone}`}
+                    />
+                  ))
+                : null}
+            </span>
           </button>
         ))}
       </div>
@@ -65,27 +73,30 @@ export function WeekStrip({ days, onSelect }: WeekStripProps) {
   );
 }
 
-/** Horizontal strip: selected day centered in a scrollable ±span window. */
-export function buildWeekStrip(center: Date, span = 21): WeekDay[] {
-  const mid = new Date(center);
-  mid.setHours(0, 0, 0, 0);
-  const start = new Date(mid);
-  start.setDate(mid.getDate() - Math.floor(span / 2));
+/** Horizontal strip for every day in the selected month. */
+export function buildMonthStrip(
+  selected: Date,
+  todayKey: string,
+  metaByDateKey: Record<string, DayBookingMeta> = {},
+): WeekDay[] {
+  const year = selected.getFullYear();
+  const month = selected.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const selectedKey = dateKeyFromLocalDate(selected);
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const centerKey = mid.toDateString();
-
-  return Array.from({ length: span }, (_, i) => {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
+  return Array.from({ length: daysInMonth }, (_, i) => {
+    const dayNum = i + 1;
+    const date = new Date(year, month, dayNum);
+    const key = dateKeyFromLocalDate(date);
+    const meta = metaByDateKey[key];
     return {
-      key: d.toISOString(),
-      label: d.toLocaleDateString("en-US", { weekday: "short" }),
-      dayNum: d.getDate(),
-      date: d,
-      selected: d.toDateString() === centerKey,
-      today: d.getTime() === today.getTime(),
+      key,
+      label: date.toLocaleDateString("en-US", { weekday: "short" }),
+      dayNum,
+      date,
+      selected: key === selectedKey,
+      today: key === todayKey,
+      tones: meta?.tones.slice(0, 3) ?? [],
     };
   });
 }

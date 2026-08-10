@@ -84,6 +84,9 @@ def get_client_ip(request: Request) -> str:
 _serpapi_search_limiter = IPRateLimiter(max_requests=20, window_seconds=60)
 # Enrichment is expensive (crawl + LLM); keep anonymous traffic very low.
 _enrichment_limiter = IPRateLimiter(max_requests=5, window_seconds=3600)
+_public_book_read_limiter = IPRateLimiter(max_requests=60, window_seconds=60)
+_public_book_create_limiter = IPRateLimiter(max_requests=10, window_seconds=60)
+_public_book_chat_limiter = IPRateLimiter(max_requests=20, window_seconds=60)
 
 # Authenticated (user-id) limits — more generous than anonymous
 _serpapi_user_limiter = IPRateLimiter(max_requests=40, window_seconds=60)
@@ -120,3 +123,22 @@ def reset_enrichment_rate_limiter() -> None:
     """Reset enrichment rate limiter state (for tests)."""
     _enrichment_limiter.reset()
     _enrichment_user_limiter.reset()
+
+
+def check_public_book_read_rate_limit(request: Request) -> None:
+    _public_book_read_limiter.check(get_client_ip(request))
+
+
+def check_public_book_create_rate_limit(request: Request) -> None:
+    _public_book_create_limiter.check(get_client_ip(request))
+
+
+def check_public_book_chat_rate_limit(request: Request) -> None:
+    _public_book_chat_limiter.check(get_client_ip(request))
+
+
+def reset_public_book_rate_limiters() -> None:
+    """Reset public book rate limiter state (for tests)."""
+    _public_book_read_limiter.reset()
+    _public_book_create_limiter.reset()
+    _public_book_chat_limiter.reset()

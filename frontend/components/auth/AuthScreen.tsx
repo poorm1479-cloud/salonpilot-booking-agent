@@ -3,14 +3,16 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-import { AuthBrandHeader } from "./AuthBrandHeader";
 import { AuthForm, type AuthMode } from "./AuthForm";
-import { AuthShell } from "./AuthShell";
 import { getSupabase } from "@/lib/supabase";
+
+import "./auth-screen.css";
 
 type AuthScreenProps = {
   mode: AuthMode;
 };
+
+type Theme = "dark" | "light";
 
 function AuthScreenInner({ mode }: AuthScreenProps) {
   const router = useRouter();
@@ -19,6 +21,7 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   const isLogin = mode === "login";
   const switchHref = isLogin ? "/auth/signup" : "/auth/login";
 
+  const [theme, setTheme] = useState<Theme>("dark");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -74,6 +77,12 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
     }
   }
 
+  function handleSocialClick(provider: "google" | "apple") {
+    resetMessages();
+    const label = provider === "google" ? "Google" : "Apple";
+    setInfo(`${label} sign-in is coming soon. Use email for now.`);
+  }
+
   async function handleSubmit() {
     resetMessages();
     if (!supabase) {
@@ -123,8 +132,16 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   }
 
   return (
-    <AuthShell>
-      <AuthBrandHeader />
+    <div className="as-root" data-theme={theme}>
+      <button
+        type="button"
+        className="as-theme-toggle"
+        onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        aria-label="Toggle theme"
+      >
+        <span aria-hidden>{theme === "dark" ? "☀" : "☾"}</span>
+      </button>
+
       <AuthForm
         mode={mode}
         email={email}
@@ -140,17 +157,33 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
         onForgotPassword={() => {
           void handleForgotPassword();
         }}
+        onSocialClick={handleSocialClick}
         onSubmit={() => {
           void handleSubmit();
         }}
       />
-    </AuthShell>
+    </div>
   );
 }
 
 export function AuthScreen({ mode }: AuthScreenProps) {
   return (
-    <Suspense fallback={null}>
+    <Suspense
+      fallback={
+        <div
+          className="as-root"
+          data-theme="dark"
+          style={{
+            display: "grid",
+            placeItems: "center",
+            color: "#8B9BAA",
+            fontSize: 14,
+          }}
+        >
+          Loading…
+        </div>
+      }
+    >
       <AuthScreenInner mode={mode} />
     </Suspense>
   );

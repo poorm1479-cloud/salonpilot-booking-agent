@@ -1,12 +1,12 @@
-export const THEME_STORAGE_KEY = "salonpilot-theme";
-export const COLOR_MODE_STORAGE_KEY = "salonpilot-color-mode";
+export const THEME_STORAGE_KEY = "salonpilot-theme-v2";
+export const COLOR_MODE_STORAGE_KEY = "salonpilot-color-mode-v2";
 
 export const THEME_IDS = [
+  "signal-blue",
   "warm-luxury",
   "modern-sage",
   "soft-rose",
   "modern-black",
-  "premium-navy",
 ] as const;
 
 export const COLOR_MODE_IDS = ["light", "dark", "system"] as const;
@@ -15,8 +15,8 @@ export type ThemeId = (typeof THEME_IDS)[number];
 export type ColorMode = (typeof COLOR_MODE_IDS)[number];
 export type ResolvedScheme = "light" | "dark";
 
-export const DEFAULT_THEME: ThemeId = "warm-luxury";
-export const DEFAULT_COLOR_MODE: ColorMode = "light";
+export const DEFAULT_THEME: ThemeId = "signal-blue";
+export const DEFAULT_COLOR_MODE: ColorMode = "dark";
 
 export type ThemeMeta = {
   id: ThemeId;
@@ -35,6 +35,12 @@ export type ColorModeMeta = {
 };
 
 export const THEMES: ThemeMeta[] = [
+  {
+    id: "signal-blue",
+    label: "Signal Blue",
+    description: "Clean & clear",
+    swatches: { primary: "#1B2836", accent: "#2AABEE", bg: "#0E1621" },
+  },
   {
     id: "warm-luxury",
     label: "Warm Luxury",
@@ -58,12 +64,6 @@ export const THEMES: ThemeMeta[] = [
     label: "Modern Black",
     description: "Modern & chic",
     swatches: { primary: "#111111", accent: "#D3BFA3", bg: "#F8F6F2" },
-  },
-  {
-    id: "premium-navy",
-    label: "Premium Navy",
-    description: "Reliable & sharp",
-    swatches: { primary: "#1E2A44", accent: "#4C7CFF", bg: "#F5F7FA" },
   },
 ];
 
@@ -90,6 +90,10 @@ export function isColorMode(
 }
 
 export function normalizeThemeId(value: string | null | undefined): ThemeId {
+  // Legacy id from earlier builds → Signal Blue.
+  if (value === "premium-navy") {
+    return "signal-blue";
+  }
   return isThemeId(value) ? value : DEFAULT_THEME;
 }
 
@@ -192,4 +196,4 @@ export const THEME_BOOTSTRAP_SCRIPT = `(function(){try{var tk=${JSON.stringify(
   DEFAULT_THEME,
 )});r2.setAttribute("data-color-mode",${JSON.stringify(
   DEFAULT_COLOR_MODE,
-)});r2.setAttribute("data-scheme","light");}})();`;
+)});r2.setAttribute("data-scheme","dark");}})();`;

@@ -1,6 +1,6 @@
 import type { ServiceCatalogItem } from "@shared/onboarding";
 import { PriceUnit, ServiceSource, ServiceType } from "@shared/services";
-import type { ServiceCreate } from "@shared/services";
+import type { ServiceCreate, ServiceOut } from "@shared/services";
 
 export type EditableService = {
   key: string;
@@ -53,6 +53,91 @@ export function catalogToEditable(
     source: ServiceSource.ai_extracted,
     isNew: false,
   }));
+}
+
+export type SettingsServiceRow = Pick<
+  ServiceOut,
+  | "id"
+  | "name"
+  | "category"
+  | "duration_minutes"
+  | "price"
+  | "price_min"
+  | "price_max"
+  | "price_unit"
+  | "service_type"
+  | "requires_consultation"
+  | "source"
+>;
+
+export function serviceRowsToEditable(
+  items: SettingsServiceRow[],
+): EditableService[] {
+  return items.map((item) => {
+    const priceMin =
+      item.price_min ?? (item.price != null ? item.price : null);
+    const source =
+      item.source === ServiceSource.ai_extracted
+        ? ServiceSource.ai_extracted
+        : ServiceSource.manual;
+    return {
+      key: item.id,
+      name: item.name,
+      category: item.category || "General",
+      price_min: priceMin != null ? String(priceMin) : "",
+      price_max: item.price_max != null ? String(item.price_max) : "",
+      duration_min:
+        item.duration_minutes > 0 ? String(item.duration_minutes) : "60",
+      requires_consultation: Boolean(item.requires_consultation),
+      price_unit: item.price_unit ?? null,
+      service_type: item.service_type ?? ServiceType.core,
+      source,
+      isNew: false,
+    };
+  });
+}
+
+function formatMoney(value: number): string {
+  if (Number.isInteger(value)) {
+    return `$${value}`;
+  }
+  return `$${value.toFixed(2)}`;
+}
+
+/** Compact subtitle for Settings hub, e.g. "4 services · $45 – $200". */
+export function summarizeServices(
+  items: Array<{
+    price?: number | null;
+    price_min?: number | null;
+    price_max?: number | null;
+  }>,
+): string {
+  const count = items.length;
+  if (count === 0) {
+    return "No services yet";
+  }
+  const label = `${count} service${count === 1 ? "" : "s"}`;
+
+  const amounts: number[] = [];
+  for (const item of items) {
+    const min = item.price_min ?? item.price;
+    const max = item.price_max ?? item.price_min ?? item.price;
+    if (min != null && Number.isFinite(min)) {
+      amounts.push(min);
+    }
+    if (max != null && Number.isFinite(max)) {
+      amounts.push(max);
+    }
+  }
+  if (amounts.length === 0) {
+    return label;
+  }
+  const lo = Math.min(...amounts);
+  const hi = Math.max(...amounts);
+  if (lo === hi) {
+    return `${label} · ${formatMoney(lo)}`;
+  }
+  return `${label} · ${formatMoney(lo)} – ${formatMoney(hi)}`;
 }
 
 function parseOptionalNumber(raw: string): number | null {

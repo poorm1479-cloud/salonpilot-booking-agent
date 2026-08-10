@@ -13,6 +13,13 @@ type ServicesEditorProps = {
   onChange: (services: EditableService[]) => void;
   onSubmit: () => void;
   onBack: () => void;
+  /** `fields` omits form chrome so a parent can wrap the editor. */
+  layout?: "standalone" | "fields";
+  title?: string;
+  caption?: string | null;
+  subtitle?: string | null;
+  submitLabel?: string;
+  backLabel?: string;
 };
 
 const DEFAULT_CATEGORY = "General";
@@ -38,6 +45,13 @@ export function ServicesEditor({
   onChange,
   onSubmit,
   onBack,
+  layout = "standalone",
+  title = "Confirm your services",
+  caption = "Step 3 of 3",
+  subtitle =
+    "Edit services by category. Categories with no services are removed.",
+  submitLabel = "Finish setup",
+  backLabel = "Back",
 }: ServicesEditorProps) {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [categoryError, setCategoryError] = useState<string | null>(null);
@@ -167,230 +181,241 @@ export function ServicesEditor({
     setNewCategoryName("");
   }
 
+  const fields = (
+    <>
+      {error ? <p className="auth-error">{error}</p> : null}
+
+      {categories.length === 0 ? (
+        <p className="onboarding-table-empty-state">
+          No categories yet. Add a category below to get started.
+        </p>
+      ) : (
+        <div className="onboarding-category-list">
+          {categories.map((category) => {
+            const rows = grouped.get(category) ?? [];
+            return (
+              <section key={category} className="onboarding-category-block">
+                <div className="onboarding-category-header">
+                  <input
+                    className="onboarding-category-title-input"
+                    aria-label="Category name"
+                    defaultValue={category}
+                    key={`title-${category}`}
+                    onBlur={(event) => {
+                      const next = normalizeCategory(event.target.value);
+                      if (next.toLowerCase() !== category.toLowerCase()) {
+                        renameCategory(category, next);
+                      } else if (event.target.value !== category) {
+                        event.target.value = category;
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        (event.target as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                  {categories.length > 1 ? (
+                    pendingRemoveCategory?.toLowerCase() ===
+                    category.toLowerCase() ? (
+                      <div
+                        className="onboarding-category-remove-confirm"
+                        role="group"
+                        aria-label={`Confirm remove ${category}`}
+                      >
+                        <span className="onboarding-category-remove-prompt">
+                          Remove category?
+                        </span>
+                        <button
+                          type="button"
+                          className="auth-text-btn onboarding-category-remove is-confirm"
+                          disabled={busy}
+                          onClick={() => removeCategory(category)}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          className="auth-text-btn onboarding-category-remove-cancel"
+                          disabled={busy}
+                          onClick={cancelRemoveCategory}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="auth-text-btn onboarding-category-remove"
+                        disabled={busy}
+                        onClick={() => requestRemoveCategory(category)}
+                      >
+                        Remove
+                      </button>
+                    )
+                  ) : null}
+                </div>
+
+                <div className="onboarding-table-wrap">
+                  <table className="onboarding-service-table">
+                    <thead>
+                      <tr>
+                        <th scope="col" className="onboarding-col-no">
+                          No.
+                        </th>
+                        <th scope="col">Service</th>
+                        <th scope="col" className="onboarding-col-price">
+                          Price
+                        </th>
+                        <th scope="col" className="onboarding-col-duration">
+                          Duration
+                        </th>
+                        <th scope="col" className="onboarding-col-actions">
+                          <span className="sr-only">Actions</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.key}>
+                          <td className="onboarding-col-no">
+                            <span className="onboarding-service-no">
+                              {serviceNumbers.get(row.key) ?? "—"}
+                            </span>
+                          </td>
+                          <td>
+                            <input
+                              className="onboarding-table-input"
+                              aria-label="Service name"
+                              value={row.name}
+                              placeholder="Service name"
+                              onChange={(event) =>
+                                updateRow(row.key, {
+                                  name: event.target.value,
+                                })
+                              }
+                            />
+                          </td>
+                          <td className="onboarding-col-price">
+                            <div className="onboarding-affix-input">
+                              <span aria-hidden>$</span>
+                              <input
+                                aria-label="Price"
+                                inputMode="decimal"
+                                value={row.price_min}
+                                placeholder="85"
+                                onChange={(event) =>
+                                  updateRow(row.key, {
+                                    price_min: event.target.value,
+                                  })
+                                }
+                              />
+                            </div>
+                          </td>
+                          <td className="onboarding-col-duration">
+                            <div className="onboarding-affix-input onboarding-affix-input-suffix">
+                              <input
+                                aria-label="Duration minutes"
+                                inputMode="numeric"
+                                value={row.duration_min}
+                                placeholder="45"
+                                onChange={(event) =>
+                                  updateRow(row.key, {
+                                    duration_min: event.target.value,
+                                  })
+                                }
+                              />
+                              <span aria-hidden>min</span>
+                            </div>
+                          </td>
+                          <td className="onboarding-table-actions onboarding-col-actions">
+                            <button
+                              type="button"
+                              className="onboarding-icon-btn"
+                              aria-label={`Remove ${row.name || "service"}`}
+                              onClick={() => removeRow(row.key)}
+                            >
+                              <Trash2 size={15} strokeWidth={1.75} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <button
+                  type="button"
+                  className="onboarding-add-service-link"
+                  disabled={busy}
+                  onClick={() => addServiceToCategory(category)}
+                >
+                  + Add service to {category.toLowerCase()}
+                </button>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="onboarding-add-category-row">
+        <input
+          className="auth-input"
+          placeholder="New category name"
+          value={newCategoryName}
+          disabled={busy}
+          onChange={(event) => {
+            setNewCategoryName(event.target.value);
+            if (categoryError) {
+              setCategoryError(null);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              handleAddCategory();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="auth-btn auth-btn-secondary-solid"
+          disabled={busy}
+          onClick={handleAddCategory}
+        >
+          Add category
+        </button>
+      </div>
+      {categoryError ? <p className="auth-error">{categoryError}</p> : null}
+    </>
+  );
+
+  if (layout === "fields") {
+    return <div className="onboarding-services-fields">{fields}</div>;
+  }
+
   return (
     <form className="auth-form auth-form-sticky" onSubmit={handleSubmit}>
       <div className="onboarding-form-scroll">
         <header className="auth-form-header">
-          <h2 className="auth-title">Confirm your services</h2>
-          <p className="onboarding-step-caption">Step 3 of 3</p>
-          <div className="auth-subtitle">
-            Edit services by category. Categories with no services are removed.
-            {totalServices > 0 ? (
-              <>
-                {" "}
-                <span className="onboarding-service-count">
-                  {totalServices} service{totalServices === 1 ? "" : "s"} total
-                </span>
-              </>
-            ) : null}
-          </div>
+          <h2 className="auth-title">{title}</h2>
+          {caption ? <p className="onboarding-step-caption">{caption}</p> : null}
+          {subtitle || totalServices > 0 ? (
+            <div className="auth-subtitle">
+              {subtitle}
+              {totalServices > 0 ? (
+                <>
+                  {subtitle ? " " : null}
+                  <span className="onboarding-service-count">
+                    {totalServices} service{totalServices === 1 ? "" : "s"} total
+                  </span>
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </header>
-
-        {error ? <p className="auth-error">{error}</p> : null}
-
-        {categories.length === 0 ? (
-          <p className="onboarding-table-empty-state">
-            No categories yet. Add a category below to get started.
-          </p>
-        ) : (
-          <div className="onboarding-category-list">
-            {categories.map((category) => {
-              const rows = grouped.get(category) ?? [];
-              return (
-                <section key={category} className="onboarding-category-block">
-                  <div className="onboarding-category-header">
-                    <input
-                      className="onboarding-category-title-input"
-                      aria-label="Category name"
-                      defaultValue={category}
-                      key={`title-${category}`}
-                      onBlur={(event) => {
-                        const next = normalizeCategory(event.target.value);
-                        if (next.toLowerCase() !== category.toLowerCase()) {
-                          renameCategory(category, next);
-                        } else if (event.target.value !== category) {
-                          event.target.value = category;
-                        }
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          (event.target as HTMLInputElement).blur();
-                        }
-                      }}
-                    />
-                    {categories.length > 1 ? (
-                      pendingRemoveCategory?.toLowerCase() ===
-                      category.toLowerCase() ? (
-                        <div
-                          className="onboarding-category-remove-confirm"
-                          role="group"
-                          aria-label={`Confirm remove ${category}`}
-                        >
-                          <span className="onboarding-category-remove-prompt">
-                            Remove category?
-                          </span>
-                          <button
-                            type="button"
-                            className="auth-text-btn onboarding-category-remove is-confirm"
-                            disabled={busy}
-                            onClick={() => removeCategory(category)}
-                          >
-                            Confirm
-                          </button>
-                          <button
-                            type="button"
-                            className="auth-text-btn onboarding-category-remove-cancel"
-                            disabled={busy}
-                            onClick={cancelRemoveCategory}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="auth-text-btn onboarding-category-remove"
-                          disabled={busy}
-                          onClick={() => requestRemoveCategory(category)}
-                        >
-                          Remove
-                        </button>
-                      )
-                    ) : null}
-                  </div>
-
-                  <div className="onboarding-table-wrap">
-                    <table className="onboarding-service-table">
-                      <thead>
-                        <tr>
-                          <th scope="col" className="onboarding-col-no">
-                            No.
-                          </th>
-                          <th scope="col">Service</th>
-                          <th scope="col" className="onboarding-col-price">
-                            Price
-                          </th>
-                          <th scope="col" className="onboarding-col-duration">
-                            Duration
-                          </th>
-                          <th scope="col" className="onboarding-col-actions">
-                            <span className="sr-only">Actions</span>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((row) => (
-                          <tr key={row.key}>
-                            <td className="onboarding-col-no">
-                              <span className="onboarding-service-no">
-                                {serviceNumbers.get(row.key) ?? "—"}
-                              </span>
-                            </td>
-                            <td>
-                              <input
-                                className="onboarding-table-input"
-                                aria-label="Service name"
-                                value={row.name}
-                                placeholder="Service name"
-                                onChange={(event) =>
-                                  updateRow(row.key, {
-                                    name: event.target.value,
-                                  })
-                                }
-                              />
-                            </td>
-                            <td className="onboarding-col-price">
-                              <div className="onboarding-affix-input">
-                                <span aria-hidden>$</span>
-                                <input
-                                  aria-label="Price"
-                                  inputMode="decimal"
-                                  value={row.price_min}
-                                  placeholder="85"
-                                  onChange={(event) =>
-                                    updateRow(row.key, {
-                                      price_min: event.target.value,
-                                    })
-                                  }
-                                />
-                              </div>
-                            </td>
-                            <td className="onboarding-col-duration">
-                              <div className="onboarding-affix-input onboarding-affix-input-suffix">
-                                <input
-                                  aria-label="Duration minutes"
-                                  inputMode="numeric"
-                                  value={row.duration_min}
-                                  placeholder="45"
-                                  onChange={(event) =>
-                                    updateRow(row.key, {
-                                      duration_min: event.target.value,
-                                    })
-                                  }
-                                />
-                                <span aria-hidden>min</span>
-                              </div>
-                            </td>
-                            <td className="onboarding-table-actions onboarding-col-actions">
-                              <button
-                                type="button"
-                                className="onboarding-icon-btn"
-                                aria-label={`Remove ${row.name || "service"}`}
-                                onClick={() => removeRow(row.key)}
-                              >
-                                <Trash2 size={15} strokeWidth={1.75} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="onboarding-add-service-link"
-                    disabled={busy}
-                    onClick={() => addServiceToCategory(category)}
-                  >
-                    + Add service to {category.toLowerCase()}
-                  </button>
-                </section>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="onboarding-add-category-row">
-          <input
-            className="auth-input"
-            placeholder="New category name"
-            value={newCategoryName}
-            disabled={busy}
-            onChange={(event) => {
-              setNewCategoryName(event.target.value);
-              if (categoryError) {
-                setCategoryError(null);
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                handleAddCategory();
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="auth-btn auth-btn-secondary-solid"
-            disabled={busy}
-            onClick={handleAddCategory}
-          >
-            Add category
-          </button>
-        </div>
-        {categoryError ? <p className="auth-error">{categoryError}</p> : null}
+        {fields}
       </div>
 
       <div className="auth-form-actions onboarding-sticky-actions onboarding-actions-row">
@@ -400,14 +425,14 @@ export function ServicesEditor({
           disabled={busy}
           onClick={onBack}
         >
-          Back
+          {backLabel}
         </button>
         <button
           type="submit"
           className="auth-btn auth-btn-primary"
           disabled={busy}
         >
-          {busy ? "Saving…" : "Finish setup"}
+          {busy ? "Saving…" : submitLabel}
         </button>
       </div>
     </form>

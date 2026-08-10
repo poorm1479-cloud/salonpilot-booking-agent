@@ -10,11 +10,15 @@ export type ClientAvatarTone =
 
 export type BookingTone = "green" | "blue" | "orange" | "purple";
 
+export type ClientTag = "vip" | "new" | "regular";
+
 export type ClientVisit = {
   id: string;
   serviceName: string;
   whenLabel: string;
   durationLabel: string;
+  priceLabel: string;
+  price: number;
   tone: BookingTone;
   startIso: string;
 };
@@ -23,9 +27,14 @@ export type SalonClient = {
   id: string;
   name: string;
   phone: string;
+  email: string;
+  birthday: string;
+  tags: ClientTag[];
+  preferences: string[];
   memo: string;
   initials: string;
   visits: number;
+  totalRevenue: number;
   noShows: number;
   lastService: string;
   lastVisitDate: string;
@@ -39,7 +48,18 @@ export type SalonClient = {
 export type ClientFormInput = {
   name: string;
   phone: string;
+  email?: string;
+  birthday?: string;
+  tags?: ClientTag[];
+  preferences?: string[];
   memo?: string;
+};
+
+/** Lightweight row for pickers (no visit history). */
+export type ClientOption = {
+  id: string;
+  name: string;
+  phone: string;
 };
 
 const AVATAR_TONES: ClientAvatarTone[] = [
@@ -53,12 +73,19 @@ const AVATAR_TONES: ClientAvatarTone[] = [
 
 const BOOKING_TONES: BookingTone[] = ["green", "blue", "orange", "purple"];
 
-const RECENT_VISIT_LIMIT = 5;
+const ALLOWED_TAGS = new Set<ClientTag>(["vip", "new", "regular"]);
+
+const RECENT_VISIT_LIMIT = 8;
+const INACTIVE_AFTER_DAYS = 30;
 
 type CustomerRow = {
   id: string;
   name: string | null;
   phone: string;
+  email: string | null;
+  birthday: string | null;
+  tags: string[] | null;
+  preferences: string[] | null;
   memo: string | null;
   created_at: string;
 };
@@ -66,6 +93,8 @@ type CustomerRow = {
 type ServiceEmbed = {
   name: string | null;
   duration_minutes: number | null;
+  price: number | string | null;
+  price_min: number | string | null;
 };
 
 type BookingRow = {
@@ -77,7 +106,22 @@ type BookingRow = {
   services: ServiceEmbed | ServiceEmbed[] | null;
 };
 
-const CUSTOMER_SELECT = "id, name, phone, memo, created_at";
+const CUSTOMER_SELECT =
+  "id, name, phone, email, birthday, tags, preferences, memo, created_at";
+
+const BOOKING_SELECT = `
+  id,
+  customer_id,
+  start_time,
+  end_time,
+  status,
+  services (
+    name,
+    duration_minutes,
+    price,
+    price_min
+  )
+`;
 
 export class ClientsApiError extends Error {
   constructor(message: string) {
@@ -159,6 +203,36 @@ function formatDuration(minutes: number | null | undefined): string {
   return `${hours}h ${rest}m`;
 }
 
+function toNumber(value: number | string | null | undefined): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function servicePrice(service: ServiceEmbed | null): number {
+  if (!service) {
+    return 0;
+  }
+  const min = toNumber(service.price_min);
+  if (min > 0) {
+    return min;
+  }
+  return toNumber(service.price);
+}
+
+export function formatMoney(amount: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+  }).format(amount);
+}
+
 function unwrapService(
   services: ServiceEmbed | ServiceEmbed[] | null,
 ): ServiceEmbed | null {
@@ -171,11 +245,14 @@ function unwrapService(
 function mapVisit(booking: BookingRow): ClientVisit {
   const service = unwrapService(booking.services);
   const serviceName = service?.name?.trim() || "Appointment";
+  const price = servicePrice(service);
   return {
     id: booking.id,
     serviceName,
     whenLabel: formatWhenLabel(booking.start_time),
     durationLabel: formatDuration(service?.duration_minutes),
+    priceLabel: price > 0 ? formatMoney(price) : "—",
+    price,
     tone: BOOKING_TONES[hashToneIndex(serviceName, BOOKING_TONES.length)]!,
     startIso: booking.start_time,
   };
@@ -183,6 +260,50 @@ function mapVisit(booking: BookingRow): ClientVisit {
 
 function normalizePhone(phone: string): string {
   return phone.trim();
+}
+
+function normalizeEmail(email: string | undefined): string {
+  return email?.trim() ?? "";
+}
+
+function normalizeBirthday(birthday: string | undefined): string {
+  const value = birthday?.trim() ?? "";
+  if (!value) {
+    return "";
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new ClientsApiError("Enter a valid birthday.");
+  }
+  return value;
+}
+
+function normalizeTags(tags: ClientTag[] | undefined): ClientTag[] {
+  if (!tags?.length) {
+    return [];
+  }
+  const next: ClientTag[] = [];
+  for (const tag of tags) {
+    if (ALLOWED_TAGS.has(tag) && !next.includes(tag)) {
+      next.push(tag);
+    }
+  }
+  return next;
+}
+
+function normalizePreferences(preferences: string[] | undefined): string[] {
+  if (!preferences?.length) {
+    return [];
+  }
+  return preferences.map((item) => item.trim()).filter(Boolean);
+}
+
+function parseTags(raw: string[] | null | undefined): ClientTag[] {
+  if (!raw?.length) {
+    return [];
+  }
+  return normalizeTags(
+    raw.filter((tag): tag is ClientTag => ALLOWED_TAGS.has(tag as ClientTag)),
+  );
 }
 
 function assertNamePhone(name: string, phone: string): void {
@@ -215,6 +336,82 @@ function throwWriteError(error: { code?: string; message: string }): never {
   throw new ClientsApiError(error.message);
 }
 
+function startOfLocalDay(date = new Date()): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+export function daysSinceIso(iso: string, now = new Date()): number | null {
+  if (!iso) {
+    return null;
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const start = startOfLocalDay(date);
+  const today = startOfLocalDay(now);
+  return Math.floor((today.getTime() - start.getTime()) / 86_400_000);
+}
+
+export function formatRelativeDayLabel(
+  iso: string,
+  now = new Date(),
+): string {
+  const days = daysSinceIso(iso, now);
+  if (days === null) {
+    return "—";
+  }
+  if (days === 0) {
+    return "Today";
+  }
+  if (days === 1) {
+    return "Yesterday";
+  }
+  if (days < 7) {
+    return `${days}d ago`;
+  }
+  if (days < 30) {
+    return `${Math.floor(days / 7)}w ago`;
+  }
+  return `${Math.floor(days / 30)}mo ago`;
+}
+
+export function isBirthdaySoon(
+  birthday: string,
+  now = new Date(),
+  withinDays = 7,
+): boolean {
+  if (!birthday) {
+    return false;
+  }
+  const parts = birthday.split("-").map(Number);
+  const month = parts[1];
+  const day = parts[2];
+  if (!month || !day) {
+    return false;
+  }
+  const today = startOfLocalDay(now);
+  let next = new Date(today.getFullYear(), month - 1, day);
+  if (next.getTime() < today.getTime()) {
+    next = new Date(today.getFullYear() + 1, month - 1, day);
+  }
+  const diff = Math.floor((next.getTime() - today.getTime()) / 86_400_000);
+  return diff >= 0 && diff <= withinDays;
+}
+
+export function getClientDisplayTags(
+  client: Pick<SalonClient, "tags" | "lastVisitIso" | "createdAtIso">,
+  now = new Date(),
+): Array<ClientTag | "inactive"> {
+  const tags: Array<ClientTag | "inactive"> = [...client.tags];
+  const activityIso = client.lastVisitIso || client.createdAtIso;
+  const days = daysSinceIso(activityIso, now);
+  if (days !== null && days > INACTIVE_AFTER_DAYS && !tags.includes("inactive")) {
+    tags.push("inactive");
+  }
+  return tags;
+}
+
 function mapCustomer(
   row: CustomerRow,
   bookingsByCustomer: Map<string, BookingRow[]>,
@@ -231,14 +428,22 @@ function mapCustomer(
   const lastService = last
     ? unwrapService(last.services)?.name?.trim() || "Appointment"
     : "No visits yet";
+  const totalRevenue = pastConfirmed.reduce((sum, booking) => {
+    return sum + servicePrice(unwrapService(booking.services));
+  }, 0);
 
   return {
     id: row.id,
     name,
     phone,
+    email: row.email?.trim() ?? "",
+    birthday: row.birthday?.slice(0, 10) ?? "",
+    tags: parseTags(row.tags),
+    preferences: (row.preferences ?? []).map((item) => item.trim()).filter(Boolean),
     memo: row.memo?.trim() ?? "",
     initials: initialsFromName(name),
     visits: pastConfirmed.length,
+    totalRevenue,
     noShows: 0,
     lastService,
     lastVisitDate: last ? formatVisitDate(last.start_time) : "",
@@ -258,19 +463,7 @@ async function loadClientBookings(
 ): Promise<Map<string, BookingRow[]>> {
   const { data, error } = await supabase
     .from("bookings")
-    .select(
-      `
-      id,
-      customer_id,
-      start_time,
-      end_time,
-      status,
-      services (
-        name,
-        duration_minutes
-      )
-    `,
-    )
+    .select(BOOKING_SELECT)
     .eq("tenant_id", tenantId)
     .eq("customer_id", clientId)
     .eq("status", "confirmed")
@@ -284,6 +477,52 @@ async function loadClientBookings(
   const map = new Map<string, BookingRow[]>();
   map.set(clientId, (data as BookingRow[] | null) ?? []);
   return map;
+}
+
+function writePayload(input: ClientFormInput) {
+  const name = input.name.trim();
+  const phone = normalizePhone(input.phone);
+  const email = normalizeEmail(input.email);
+  const birthday = normalizeBirthday(input.birthday);
+  const tags = normalizeTags(input.tags);
+  const preferences = normalizePreferences(input.preferences);
+  const memo = input.memo?.trim() ?? "";
+  assertNamePhone(name, phone);
+  return {
+    name,
+    phone,
+    email: email || null,
+    birthday: birthday || null,
+    tags,
+    preferences,
+    memo: memo || null,
+  };
+}
+
+export async function listClientOptions(
+  supabase: SupabaseClient,
+  tenantId: string,
+): Promise<ClientOption[]> {
+  const { data, error } = await supabase
+    .from("customers")
+    .select("id, name, phone")
+    .eq("tenant_id", tenantId)
+    .order("name", { ascending: true });
+
+  if (error) {
+    throw new ClientsApiError(error.message);
+  }
+
+  return ((data as Pick<CustomerRow, "id" | "name" | "phone">[] | null) ?? []).map(
+    (row) => {
+      const phone = row.phone.trim();
+      return {
+        id: row.id,
+        name: row.name?.trim() || phone || "Unknown client",
+        phone,
+      };
+    },
+  );
 }
 
 export async function listClients(
@@ -300,19 +539,7 @@ export async function listClients(
       .order("created_at", { ascending: false }),
     supabase
       .from("bookings")
-      .select(
-        `
-        id,
-        customer_id,
-        start_time,
-        end_time,
-        status,
-        services (
-          name,
-          duration_minutes
-        )
-      `,
-      )
+      .select(BOOKING_SELECT)
       .eq("tenant_id", tenantId)
       .eq("status", "confirmed")
       .lte("start_time", nowIso)
@@ -350,18 +577,13 @@ export async function createClient(
   tenantId: string,
   input: ClientFormInput,
 ): Promise<SalonClient> {
-  const name = input.name.trim();
-  const phone = normalizePhone(input.phone);
-  const memo = input.memo?.trim() ?? "";
-  assertNamePhone(name, phone);
+  const payload = writePayload(input);
 
   const { data, error } = await supabase
     .from("customers")
     .insert({
       tenant_id: tenantId,
-      name,
-      phone,
-      memo: memo || null,
+      ...payload,
     })
     .select(CUSTOMER_SELECT)
     .single();
@@ -379,18 +601,11 @@ export async function updateClient(
   clientId: string,
   input: ClientFormInput,
 ): Promise<SalonClient> {
-  const name = input.name.trim();
-  const phone = normalizePhone(input.phone);
-  const memo = input.memo?.trim() ?? "";
-  assertNamePhone(name, phone);
+  const payload = writePayload(input);
 
   const { data, error } = await supabase
     .from("customers")
-    .update({
-      name,
-      phone,
-      memo: memo || null,
-    })
+    .update(payload)
     .eq("tenant_id", tenantId)
     .eq("id", clientId)
     .select(CUSTOMER_SELECT)
@@ -424,4 +639,20 @@ export async function updateClientMemo(
   }
 
   return ((data as { memo: string | null } | null)?.memo ?? "").trim();
+}
+
+export async function deleteClient(
+  supabase: SupabaseClient,
+  tenantId: string,
+  clientId: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("customers")
+    .delete()
+    .eq("tenant_id", tenantId)
+    .eq("id", clientId);
+
+  if (error) {
+    throwWriteError(error);
+  }
 }

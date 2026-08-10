@@ -1,18 +1,11 @@
 "use client";
 
-import { DM_Sans } from "next/font/google";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { LandingPage } from "@/components/landing/LandingPage";
 import { fetchMyProfile } from "@/lib/profile-api";
 import { getSupabase } from "@/lib/supabase";
-
-const landingFont = DM_Sans({
-  subsets: ["latin"],
-  variable: "--font-auth-body",
-  weight: ["400", "500", "600", "700"],
-});
 
 export default function HomePage() {
   const router = useRouter();
@@ -57,13 +50,14 @@ export default function HomePage() {
   if (redirecting) {
     return (
       <div
-        className={landingFont.variable}
         style={{
           minHeight: "100dvh",
           display: "grid",
           placeItems: "center",
-          color: "#737373",
-          fontFamily: "var(--font-auth-body), system-ui, sans-serif",
+          background: "#0E1621",
+          color: "#8B9BAA",
+          fontFamily:
+            "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
           fontSize: 14,
         }}
       >
@@ -72,9 +66,5 @@ export default function HomePage() {
     );
   }
 
-  return (
-    <div className={landingFont.variable}>
-      <LandingPage />
-    </div>
-  );
+  return <LandingPage />;
 }

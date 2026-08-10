@@ -40,6 +40,18 @@ class TenantProvisioningState:
     google_place_id: str | None
 
 
+@dataclass(frozen=True)
+class PublicBookTenant:
+    tenant_id: str
+    name: str
+    address: str | None
+    timezone: str
+    public_slug: str
+    business_hours: dict | None
+    amenities: list[str]
+    onboarding_completed: bool
+
+
 class TenantRepository:
     def __init__(self, client: Client | None = None) -> None:
         self._client_override = client
@@ -390,3 +402,97 @@ class TenantRepository:
                 "update_tenant_business_hours returned unexpected data"
             )
         return row
+
+    def get_member_role(self, auth_user_id: str, tenant_id: str) -> str | None:
+        response = (
+            self._client.table("tenant_members")
+            .select("role")
+            .eq("tenant_id", tenant_id)
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
+            .execute()
+        )
+        rows = response.data or []
+        if not rows:
+            return None
+        role = rows[0].get("role")
+        return str(role) if role else None
+
+    def get_tenant_book_link(self, tenant_id: str) -> tuple[str, str, str] | None:
+        """Return (tenant_id, name, public_slug) or None."""
+        response = (
+            self._client.table("tenants")
+            .select("id, name, public_slug")
+            .eq("id", tenant_id)
+            .maybe_single()
+            .execute()
+        )
+        row = response.data
+        if not row:
+            return None
+        slug = row.get("public_slug")
+        if slug is None or not str(slug).strip():
+            return None
+        return (str(row["id"]), str(row.get("name") or ""), str(slug).strip())
+
+    def find_public_book_tenant_by_slug(self, slug: str) -> PublicBookTenant | None:
+        trimmed = slug.strip().lower()
+        if not trimmed:
+            return None
+        response = (
+            self._client.table("tenants")
+            .select(
+                "id, name, address, timezone, public_slug, business_hours, "
+                "amenities, onboarding_completed_at"
+            )
+            .ilike("public_slug", trimmed)
+            .limit(1)
+            .execute()
+        )
+        rows = response.data or []
+        if not rows:
+            return None
+        row = rows[0]
+        hours = row.get("business_hours")
+        if hours is not None and not isinstance(hours, dict):
+            hours = None
+        if hours == {}:
+            hours = None
+        amenities_raw = row.get("amenities") or []
+        address_raw = row.get("address")
+        address = (
+            str(address_raw).strip()
+            if address_raw is not None and str(address_raw).strip()
+            else None
+        )
+        return PublicBookTenant(
+            tenant_id=str(row["id"]),
+            name=str(row.get("name") or ""),
+            address=address,
+            timezone=str(row.get("timezone") or ""),
+            public_slug=str(row.get("public_slug") or ""),
+            business_hours=hours,
+            amenities=[str(item) for item in amenities_raw],
+            onboarding_completed=row.get("onboarding_completed_at") is not None,
+        )
+
+    def update_public_slug(self, tenant_id: str, public_slug: str) -> str:
+        try:
+            response = (
+                self._client.table("tenants")
+                .update({"public_slug": public_slug})
+                .eq("id", tenant_id)
+                .execute()
+            )
+        except APIError as exc:
+            message = str(exc)
+            if exc.code == "23505" or "tenants_public_slug_lower_uidx" in message:
+                raise TenantUpdateError("slug_taken") from exc
+            if "tenants_public_slug_format_chk" in message:
+                raise TenantUpdateError("slug_invalid") from exc
+            raise TenantUpdateError(f"Failed to update public_slug: {exc}") from exc
+
+        rows = response.data or []
+        if not rows:
+            raise TenantNotFoundError(f"Tenant not found: {tenant_id}")
+        return str(rows[0]["public_slug"])

@@ -15,10 +15,20 @@ import {
   Wrench,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
+import {
+  getTenantCalendarContext,
+  listSettingsServices,
+} from "@/lib/bookings-api";
+import { findExistingTenantId } from "@/lib/ensure-tenant";
+import {
+  hoursFromBusinessHoursPayload,
+  summarizeBusinessHours,
+} from "@/lib/onboarding-hours";
+import { summarizeServices } from "@/lib/onboarding-services";
 import { getSupabase } from "@/lib/supabase";
 
 type SettingsRowBase = {
@@ -60,11 +70,58 @@ export function SettingsScreen() {
   const { displayName, profile, session } = useDashboard();
   const [pushOn, setPushOn] = useState(true);
   const [chatOn, setChatOn] = useState(true);
+  const [hoursSummary, setHoursSummary] = useState("Loading…");
+  const [servicesSummary, setServicesSummary] = useState("Loading…");
 
   const email = session.user.email ?? null;
   const usernameLabel = profile.username?.trim()
     ? `@${profile.username.trim()}`
     : null;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadSummaries() {
+      if (!supabase) {
+        setHoursSummary("Unavailable");
+        setServicesSummary("Unavailable");
+        return;
+      }
+      try {
+        const tenantId = await findExistingTenantId(supabase, session.user.id);
+        if (!tenantId) {
+          if (!cancelled) {
+            setHoursSummary("Not set up");
+            setServicesSummary("Not set up");
+          }
+          return;
+        }
+        const [ctx, services] = await Promise.all([
+          getTenantCalendarContext(supabase, tenantId),
+          listSettingsServices(supabase, tenantId),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        setHoursSummary(
+          summarizeBusinessHours(
+            hoursFromBusinessHoursPayload(ctx.businessHours),
+          ),
+        );
+        setServicesSummary(summarizeServices(services));
+      } catch {
+        if (!cancelled) {
+          setHoursSummary("Couldn’t load");
+          setServicesSummary("Couldn’t load");
+        }
+      }
+    }
+
+    void loadSummaries();
+    return () => {
+      cancelled = true;
+    };
+  }, [session.user.id, supabase]);
 
   async function handleLogout() {
     if (supabase) {
@@ -81,15 +138,17 @@ export function SettingsScreen() {
           id: "hours",
           kind: "nav",
           label: "Business Hours",
-          subtitle: "Mon–Sat · 9:00 AM – 6:00 PM",
+          subtitle: hoursSummary,
           icon: Clock,
+          onClick: () => router.push("/dashboard/settings/hours"),
         },
         {
           id: "services",
           kind: "nav",
           label: "Services",
-          subtitle: "4 services · $45 – $200",
+          subtitle: servicesSummary,
           icon: Wrench,
+          onClick: () => router.push("/dashboard/settings/services"),
         },
         {
           id: "booking-page",
@@ -108,7 +167,7 @@ export function SettingsScreen() {
           id: "sms",
           kind: "nav",
           label: "SMS Reminders",
-          subtitle: "24h before · Custom message",
+          subtitle: "Coming soon",
           icon: MessageSquare,
         },
         {
@@ -129,19 +188,14 @@ export function SettingsScreen() {
           id: "noshow",
           kind: "nav",
           label: "No-show Policy",
-          subtitle: "$50 deposit · 24h cancellation",
+          subtitle: "Coming soon",
           icon: ShieldBan,
         },
         {
           id: "stripe",
           kind: "nav",
           label: "Stripe Connect",
-          subtitle: (
-            <span className="sp-settings-status is-connected">
-              <i aria-hidden />
-              Connected
-            </span>
-          ),
+          subtitle: "Coming soon",
           icon: CreditCard,
         },
       ],
@@ -153,7 +207,7 @@ export function SettingsScreen() {
           id: "welcome",
           kind: "nav",
           label: "Welcome Message",
-          subtitle: "Greeting shown when chat opens",
+          subtitle: "Coming soon",
           icon: MessageSquareText,
         },
         {
@@ -174,7 +228,12 @@ export function SettingsScreen() {
           id: "subscription",
           kind: "nav",
           label: "Subscription",
-          subtitle: "Plan & billing",
+          subtitle:
+            profile.selected_plan === "pro"
+              ? "Pro plan"
+              : profile.selected_plan === "salon"
+                ? "Salon plan"
+                : "Free plan",
           icon: Receipt,
         },
         {
@@ -277,15 +336,18 @@ export function SettingsScreen() {
                             : "sp-settings-row"
                         }
                         onClick={row.onClick}
+                        disabled={!row.onClick}
                       >
                         <SettingsIcon icon={row.icon} />
                         <span className="sp-settings-copy">
                           <span className="sp-settings-label">{row.label}</span>
                           <span className="sp-settings-sub">{row.subtitle}</span>
                         </span>
-                        <span className="sp-chevron" aria-hidden>
-                          ›
-                        </span>
+                        {row.onClick ? (
+                          <span className="sp-chevron" aria-hidden>
+                            ›
+                          </span>
+                        ) : null}
                       </button>
                     )}
                   </li>

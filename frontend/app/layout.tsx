@@ -22,9 +22,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SalonPilot — Booking made radically simple",
+  title: "SalonPilot — Built for Solo Stylists",
   description:
-    "The booking app for solo stylists. One-handed bookings in 3 seconds, shareable book links, and AI chat booking.",
+    "Everything your chair needs. Simple and affordable booking for solo stylists — $19/month.",
 };
 
 export default function RootLayout({
@@ -37,7 +37,7 @@ export default function RootLayout({
       lang="en"
       data-theme={DEFAULT_THEME}
       data-color-mode={DEFAULT_COLOR_MODE}
-      data-scheme="light"
+      data-scheme="dark"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >

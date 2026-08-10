@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, Link2, Settings, Users } from "lucide-react";
+import { CalendarDays, Clock3, Users } from "lucide-react";
 
-/** Design doc tabs — Calendar / Clients / Book Link / Settings. */
+/** Primary tabs — Today / Calendar / Clients. */
 const NAV_ITEMS = [
-  { href: "/dashboard", label: "Calendar", icon: CalendarDays, exact: true },
+  { href: "/dashboard", label: "Today", icon: Clock3, exact: true },
+  { href: "/dashboard/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/dashboard/clients", label: "Clients", icon: Users },
-  { href: "/dashboard/book-link", label: "Book Link", icon: Link2 },
-  { href: "/dashboard/settings", label: "Settings", icon: Settings },
 ] as const;
 
 function isActive(pathname: string, href: string, exact?: boolean) {
@@ -63,7 +62,7 @@ export function DashboardNav({
       </ul>
 
       <div className="sp-nav-footer">
-        <div className="sp-nav-studio">
+        <Link href="/dashboard/settings" className="sp-nav-studio">
           <div className="sp-nav-avatar" aria-hidden>
             {initials}
           </div>
@@ -71,7 +70,7 @@ export function DashboardNav({
             <strong>{studioName}</strong>
             <span>{planLabel}</span>
           </div>
-        </div>
+        </Link>
       </div>
     </nav>
   );

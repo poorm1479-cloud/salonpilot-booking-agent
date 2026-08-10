@@ -39,6 +39,9 @@ class SalonService(BaseModel):
 class SalonProfile(BaseModel):
     """UI-friendly summary derived from SKAE ServiceCatalog (+ optional extras)."""
 
+    business_name: str | None = None
+    phone: str | None = None
+    address: str | None = None
     description: str | None = None
     services: list[SalonService] = Field(default_factory=list)
     amenities: list[str] = Field(default_factory=list)
@@ -47,6 +50,24 @@ class SalonProfile(BaseModel):
     social_links: dict[str, str] | None = None
     confidence: Literal["high", "medium", "low"] = "low"
     provider_used: Literal["groq", "openai"] | None = None
+
+    @field_validator("business_hours", mode="before")
+    @classmethod
+    def coerce_business_hours(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            return value
+        cleaned: dict[str, str] = {}
+        for raw_day, raw_hours in value.items():
+            if raw_hours is None:
+                continue
+            day = str(raw_day).strip()
+            hours = str(raw_hours).strip()
+            if not day or not hours or hours.lower() in {"null", "none", "n/a"}:
+                continue
+            cleaned[day] = hours
+        return cleaned or None
 
 
 class ServiceCatalogItem(BaseModel):
@@ -203,11 +224,34 @@ class ServiceCatalogItem(BaseModel):
 
 class ServiceCatalog(BaseModel):
     items: list[ServiceCatalogItem] = Field(default_factory=list)
+    business_name: str | None = None
+    phone: str | None = None
+    address: str | None = None
+    business_hours: dict[str, str] | None = None
     description: str | None = None
     extraction_confidence: Literal["high", "medium", "low"] = "low"
     pages_used: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     provider_used: Literal["groq", "openai"] | None = None
+
+    @field_validator("business_hours", mode="before")
+    @classmethod
+    def coerce_business_hours(cls, value: Any) -> Any:
+        """Drop null/blank day entries so AI payloads with null hours still validate."""
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            return value
+        cleaned: dict[str, str] = {}
+        for raw_day, raw_hours in value.items():
+            if raw_hours is None:
+                continue
+            day = str(raw_day).strip()
+            hours = str(raw_hours).strip()
+            if not day or not hours or hours.lower() in {"null", "none", "n/a"}:
+                continue
+            cleaned[day] = hours
+        return cleaned or None
 
 
 class PlacesDetailsPayload(BaseModel):
@@ -307,9 +351,13 @@ def catalog_to_salon_profile(catalog: ServiceCatalog) -> SalonProfile:
             )
         )
     return SalonProfile(
+        business_name=catalog.business_name,
+        phone=catalog.phone,
+        address=catalog.address,
         description=catalog.description,
         services=services,
         amenities=amenities,
+        business_hours=catalog.business_hours,
         confidence=catalog.extraction_confidence,
         provider_used=catalog.provider_used,
     )

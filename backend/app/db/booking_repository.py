@@ -36,6 +36,7 @@ class ServiceRecord:
     price_min: float | None = None
     price_max: float | None = None
     price_unit: str | None = None
+    category: str = "General"
     requires_consultation: bool = False
 
 
@@ -164,7 +165,7 @@ class BookingRepository:
             self._client.table("services")
             .select(
                 "id, name, duration_minutes, price, price_min, price_max, "
-                "price_unit, requires_consultation"
+                "price_unit, category, requires_consultation"
             )
             .eq("tenant_id", tenant_id)
             .eq("is_active", True)
@@ -172,6 +173,9 @@ class BookingRepository:
         )
         rows = response.data or []
         return [_service_from_row(row) for row in rows]
+
+    def list_active_services(self, tenant_id: str) -> list[ServiceRecord]:
+        return self._load_active_services(tenant_id)
 
     def get_default_staff(self, tenant_id: str) -> StaffRecord | None:
         # TODO: once multi-stylist tenants are supported, resolve via booking.staff text match
@@ -420,7 +424,7 @@ class BookingRepository:
             self._client.table("services")
             .select(
                 "id, name, duration_minutes, price, price_min, price_max, "
-                "price_unit, requires_consultation"
+                "price_unit, category, requires_consultation"
             )
             .eq("tenant_id", tenant_id)
             .eq("id", service_id)
@@ -445,7 +449,7 @@ class BookingRepository:
             self._client.table("services")
             .select(
                 "id, name, duration_minutes, price, price_min, price_max, "
-                "price_unit, requires_consultation"
+                "price_unit, category, requires_consultation"
             )
             .eq("tenant_id", tenant_id)
             .in_("id", unique_ids)
@@ -486,6 +490,12 @@ def _optional_float(value: Any) -> float | None:
 
 
 def _service_from_row(row: dict[str, Any]) -> ServiceRecord:
+    category_raw = row.get("category")
+    category = (
+        str(category_raw).strip()
+        if category_raw is not None and str(category_raw).strip()
+        else "General"
+    )
     return ServiceRecord(
         id=str(row["id"]),
         name=str(row["name"]),
@@ -495,6 +505,7 @@ def _service_from_row(row: dict[str, Any]) -> ServiceRecord:
         price_min=_optional_float(row.get("price_min")),
         price_max=_optional_float(row.get("price_max")),
         price_unit=str(row["price_unit"]) if row.get("price_unit") is not None else None,
+        category=category,
         requires_consultation=bool(row.get("requires_consultation") or False),
     )
 

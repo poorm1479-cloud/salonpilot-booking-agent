@@ -1,38 +1,50 @@
 "use client";
 
-import type { DemoBooking } from "@/components/dashboard/mock/demo-data";
-import {
-  formatTimeRange,
-  hourLabel,
-} from "@/components/dashboard/mock/demo-data";
+import type { CalendarBooking } from "@/lib/bookings-api";
+import { formatClock, formatTimeRange } from "@/lib/bookings-api";
 
 type TimelineBookingBlockProps = {
-  booking: DemoBooking;
-  onClick?: (booking: DemoBooking) => void;
+  booking: CalendarBooking;
+  top: number;
+  height: number;
+  onClick?: (booking: CalendarBooking) => void;
 };
 
 export function TimelineBookingBlock({
   booking,
+  top,
+  height,
   onClick,
 }: TimelineBookingBlockProps) {
+  const showService = height > 44;
+  const showTime = height > 60;
+  const held = booking.status === "held";
+
   return (
     <button
       type="button"
-      className="sp-timeline-booking"
-      onClick={() => onClick?.(booking)}
+      className={`sp-timeline-booking is-${booking.tone}${held ? " is-held" : ""}`}
+      style={{ top, height }}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick?.(booking);
+      }}
     >
-      <span className="sp-timeline-hour" aria-hidden>
-        {hourLabel(booking.startMin)}
-      </span>
-      <span className={`sp-timeline-card is-${booking.tone}`}>
-        <span className="sp-timeline-card-top">
-          <strong>{booking.clientName}</strong>
-          <span className="sp-timeline-range">
-            {formatTimeRange(booking.startMin, booking.endMin)}
-          </span>
+      <span className="sp-timeline-booking-name">{booking.clientName}</span>
+      {showService ? (
+        <span className="sp-timeline-booking-service">
+          {booking.serviceName}
         </span>
-        <span className="sp-timeline-service">{booking.serviceName}</span>
-      </span>
+      ) : null}
+      {showTime ? (
+        <span className="sp-timeline-booking-time">
+          {formatTimeRange(booking.startMin, booking.endMin)}
+        </span>
+      ) : height > 36 ? (
+        <span className="sp-timeline-booking-time">
+          {formatClock(booking.startMin)}
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { TodayScreen } from "@/components/dashboard/today/TodayScreen";
 
-export default function LegacyCalendarRedirect() {
-  redirect("/dashboard");
+export default function DashboardCalendarPage() {
+  return <TodayScreen />;
 }

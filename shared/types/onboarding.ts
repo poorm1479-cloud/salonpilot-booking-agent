@@ -18,6 +18,9 @@ export type SalonService = {
 
 /** UI-friendly summary derived from SKAE ServiceCatalog (+ optional extras). */
 export type SalonProfile = {
+  business_name: string | null;
+  phone: string | null;
+  address: string | null;
   description: string | null;
   services: SalonService[];
   amenities: string[];
@@ -43,6 +46,10 @@ export type ServiceCatalogItem = {
 
 export type ServiceCatalog = {
   items: ServiceCatalogItem[];
+  business_name: string | null;
+  phone: string | null;
+  address: string | null;
+  business_hours: Record<string, string> | null;
   description: string | null;
   extraction_confidence: "high" | "medium" | "low";
   pages_used: string[];

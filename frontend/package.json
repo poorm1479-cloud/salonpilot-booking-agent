@@ -2,6 +2,9 @@
   "name": "frontend",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "sync:shared": "node ./scripts/sync-shared.mjs",
     "predev": "npm run sync:shared",

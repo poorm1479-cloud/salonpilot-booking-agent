@@ -11,12 +11,9 @@ COPY --from=deps /app/frontend/node_modules ./frontend/node_modules
 COPY shared ./shared
 COPY frontend ./frontend
 
-# Railway injects service variables into the build env.
-# NEXT_PUBLIC_* must be present at build time (inlined into the client bundle).
-# `npm run build` runs `prebuild` → syncs ../shared/types into frontend/shared/types
-# so Next's TypeScript checker can resolve `@shared/*` inside the app tree.
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm run build --prefix frontend
+# Sync explicitly (do not rely on npm lifecycle hooks alone).
+RUN node frontend/scripts/sync-shared.mjs && npm run build --prefix frontend
 
 FROM node:20-bookworm-slim AS runner
 WORKDIR /app

@@ -1,0 +1,12 @@
+# Used when Railway Root Directory = frontend.
+# Prefer repo-root Dockerfile.web (Root Directory empty) when possible.
+
+[build]
+builder = "NIXPACKS"
+buildCommand = "npm ci && npm run build"
+
+[deploy]
+startCommand = "npm run start -- --port $PORT"
+healthcheckPath = "/"
+healthcheckTimeout = 100
+restartPolicyType = "ON_FAILURE"

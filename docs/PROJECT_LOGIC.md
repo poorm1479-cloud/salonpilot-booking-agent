@@ -426,8 +426,8 @@ sequenceDiagram
 | GET | `/health` | None | Liveness |
 | POST | `/sessions` | JWT | Create conversation session |
 | POST | `/debug/turn` | JWT | One web-debug turn |
-| GET | `/tenants/search-places` | Rate-limited | SerpApi salon search |
-| POST | `/tenants/enrich-onboarding` | Rate-limited | SSE enrichment stream |
+| GET | `/tenants/search-places` | Auth + rate-limited | SerpApi salon search |
+| POST | `/tenants/enrich-onboarding` | Auth + rate-limited | SSE enrichment stream |
 | GET | `/tenants/resolve-timezone` | None | ZIP → timezone |
 | GET | `/tenants/iana-timezones` | None | List IANA zones |
 | POST | `/tenants` | JWT | Create salon tenant (+ async phone) |
@@ -461,6 +461,7 @@ sequenceDiagram
 | `20250802000011_twilio_sms.sql` | Unique `twilio_phone_number`; `conversations.external_id` |
 | `20250802000012_twilio_voice.sql` | `transfer_phone_number` |
 | `20250806000013_services_onboarding_confirm.sql` | Rich service fields, amenities, `onboarding_completed_at`, `replace_tenant_services`, `update_tenant_business_hours` |
+| `20250811000022_public_book_rpcs.sql` | Anon-callable SECURITY DEFINER RPCs for public book page/slots/create |
 
 ### 10.2 Tests & config
 
@@ -468,7 +469,7 @@ sequenceDiagram
 - `supabase/config.toml` — local Supabase config  
 - CI: `.github/workflows/supabase-migration.yml`
 
-Backend uses the **service role** key. Frontend uses **anon** + user JWT. RLS protects browser/direct DB access; server repos operate with elevated privileges.
+Backend uses the **service role** key for owner/Twilio/chat repos. **Public Book** page/slots/create use **`SUPABASE_ANON_KEY`** and call narrow **SECURITY DEFINER** RPCs (`get_public_book_page`, `list_public_book_slots`, `create_public_booking`) so those paths cannot invent cross-tenant rows if app checks fail. Frontend dashboard uses **anon** + user JWT; RLS protects browser/direct table access.
 
 ---
 
@@ -481,7 +482,8 @@ Backend uses the **service role** key. Frontend uses **anon** + user JWT. RLS pr
 | `GROQ_API_KEY` | NLU / onboarding AI (preferred LLM) |
 | `OPENAI_API_KEY` | Fallback LLM |
 | `SUPABASE_URL` | Project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server Supabase client |
+| `SUPABASE_SERVICE_ROLE_KEY` | Elevated server Supabase client (non-public book) |
+| `SUPABASE_ANON_KEY` | Anon client for Public Book SECURITY DEFINER RPCs |
 | `SESSION_STORE_BACKEND` | `memory` \| `supabase` (default `supabase`) |
 | `GOOGLE_PLACES_API_KEY` | Place details for enrichment |
 | `SERPAPI_API_KEY` | Signup place search |

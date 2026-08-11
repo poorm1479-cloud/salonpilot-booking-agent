@@ -3,8 +3,14 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-import { SchemeIconToggle } from "@/components/theme/SchemeIconToggle";
+import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { getSupabase } from "@/lib/supabase";
+import {
+  APPEARANCE_CHANGE_EVENT,
+  getStoredColorMode,
+  resolveScheme,
+  type ResolvedScheme,
+} from "@/lib/theme";
 
 import { AuthForm, type AuthMode } from "./AuthForm";
 
@@ -14,8 +20,6 @@ type AuthScreenProps = {
   mode: AuthMode;
 };
 
-type Theme = "dark" | "light";
-
 function AuthScreenInner({ mode }: AuthScreenProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -23,13 +27,22 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   const isLogin = mode === "login";
   const switchHref = isLogin ? "/auth/signup" : "/auth/login";
 
-  const [theme, setTheme] = useState<Theme>("light");
+  const [scheme, setScheme] = useState<ResolvedScheme>("light");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      setScheme(resolveScheme(getStoredColorMode()));
+    };
+    sync();
+    window.addEventListener(APPEARANCE_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(APPEARANCE_CHANGE_EVENT, sync);
+  }, []);
 
   useEffect(() => {
     if (!isLogin) {
@@ -134,12 +147,8 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   }
 
   return (
-    <div className="as-root" data-theme={theme}>
-      <SchemeIconToggle
-        className="as-theme-toggle"
-        scheme={theme}
-        onToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-      />
+    <div className="as-root" data-theme={scheme}>
+      <ColorModeToggle className="as-theme-toggle" />
 
       <AuthForm
         mode={mode}

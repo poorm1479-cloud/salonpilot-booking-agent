@@ -7,7 +7,7 @@ from threading import Lock
 
 from fastapi import Depends, HTTPException, Request, status
 
-from app.auth.dependencies import get_optional_auth_user_id
+from app.auth.dependencies import get_current_auth_user_id
 
 
 class IPRateLimiter:
@@ -80,48 +80,34 @@ def get_client_ip(request: Request) -> str:
     return parts[index]
 
 
-# Anonymous (IP) limits
-_serpapi_search_limiter = IPRateLimiter(max_requests=20, window_seconds=60)
-# Enrichment is expensive (crawl + LLM); keep anonymous traffic very low.
-_enrichment_limiter = IPRateLimiter(max_requests=5, window_seconds=3600)
+# Costly onboarding APIs require auth; limits are keyed by user id.
+_serpapi_user_limiter = IPRateLimiter(max_requests=40, window_seconds=60)
+_enrichment_user_limiter = IPRateLimiter(max_requests=10, window_seconds=60)
+
 _public_book_read_limiter = IPRateLimiter(max_requests=60, window_seconds=60)
 _public_book_create_limiter = IPRateLimiter(max_requests=10, window_seconds=60)
 _public_book_chat_limiter = IPRateLimiter(max_requests=20, window_seconds=60)
 
-# Authenticated (user-id) limits — more generous than anonymous
-_serpapi_user_limiter = IPRateLimiter(max_requests=40, window_seconds=60)
-_enrichment_user_limiter = IPRateLimiter(max_requests=10, window_seconds=60)
-
 
 def check_serpapi_search_rate_limit(
-    request: Request,
-    auth_user_id: str | None = Depends(get_optional_auth_user_id),
+    auth_user_id: str = Depends(get_current_auth_user_id),
 ) -> None:
-    if auth_user_id:
-        _serpapi_user_limiter.check(f"user:{auth_user_id}")
-    else:
-        _serpapi_search_limiter.check(get_client_ip(request))
+    _serpapi_user_limiter.check(f"user:{auth_user_id}")
 
 
 def check_enrichment_rate_limit(
-    request: Request,
-    auth_user_id: str | None = Depends(get_optional_auth_user_id),
+    auth_user_id: str = Depends(get_current_auth_user_id),
 ) -> None:
-    if auth_user_id:
-        _enrichment_user_limiter.check(f"user:{auth_user_id}")
-    else:
-        _enrichment_limiter.check(get_client_ip(request))
+    _enrichment_user_limiter.check(f"user:{auth_user_id}")
 
 
 def reset_serpapi_search_rate_limiter() -> None:
     """Reset rate limiter state (for tests)."""
-    _serpapi_search_limiter.reset()
     _serpapi_user_limiter.reset()
 
 
 def reset_enrichment_rate_limiter() -> None:
     """Reset enrichment rate limiter state (for tests)."""
-    _enrichment_limiter.reset()
     _enrichment_user_limiter.reset()
 
 

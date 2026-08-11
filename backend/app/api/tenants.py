@@ -208,6 +208,7 @@ def _run_provision_tenant_phone_number_safe(
 @router.get("/tenants/search-places", response_model=SearchPlacesResponse)
 def search_places_endpoint(
     query: str,
+    _auth_user_id: str = Depends(get_current_auth_user_id),
     _: None = Depends(check_serpapi_search_rate_limit),
 ) -> SearchPlacesResponse:
     if len(query.strip()) < 3:
@@ -230,6 +231,7 @@ def search_places_endpoint(
 @router.post("/tenants/enrich-onboarding")
 async def enrich_onboarding(
     request: EnrichOnboardingRequest,
+    _auth_user_id: str = Depends(get_current_auth_user_id),
     _: None = Depends(check_enrichment_rate_limit),
 ) -> StreamingResponse:
     """Stream onboarding enrichment progress (Places → crawl → AI) via SSE."""

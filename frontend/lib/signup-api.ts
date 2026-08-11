@@ -96,14 +96,13 @@ async function parseErrorResponse(response: Response): Promise<string> {
 
 export async function searchPlaces(
   query: string,
-  signal?: AbortSignal,
-  accessToken?: string | null,
+  signal: AbortSignal | undefined,
+  accessToken: string,
 ): Promise<PlaceSearchResult[]> {
   const params = new URLSearchParams({ query: query.trim() });
-  const headers: Record<string, string> = {};
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  }
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+  };
   let response: Response;
   try {
     response = await fetch(`${API_BASE}/tenants/search-places?${params}`, {
@@ -158,7 +157,7 @@ export async function enrichOnboardingStream(
   input: {
     placeId?: string | null;
     serpResult: PlaceSearchResult;
-    accessToken?: string | null;
+    accessToken: string;
   },
   onEvent: (event: EnrichProgressEvent) => void,
   signal?: AbortSignal,
@@ -166,10 +165,8 @@ export async function enrichOnboardingStream(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "text/event-stream",
+    Authorization: `Bearer ${input.accessToken}`,
   };
-  if (input.accessToken) {
-    headers.Authorization = `Bearer ${input.accessToken}`;
-  }
   let response: Response;
   try {
     response = await fetch(`${API_BASE}/tenants/enrich-onboarding`, {

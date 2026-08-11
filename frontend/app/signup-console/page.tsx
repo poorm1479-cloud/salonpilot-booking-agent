@@ -124,6 +124,13 @@ export default function SignupConsolePage() {
     }
 
     const timer = window.setTimeout(() => {
+      if (!session?.access_token) {
+        setSearchBusy(false);
+        setSearchResults([]);
+        setSearchError("Sign in to search for your salon.");
+        return;
+      }
+
       searchAbortRef.current?.abort();
       const controller = new AbortController();
       searchAbortRef.current = controller;
@@ -131,7 +138,7 @@ export default function SignupConsolePage() {
       setSearchBusy(true);
       setSearchError(null);
 
-      void searchPlaces(trimmed, controller.signal, session?.access_token)
+      void searchPlaces(trimmed, controller.signal, session.access_token)
         .then((results) => {
           if (controller.signal.aborted) {
             return;
@@ -184,6 +191,12 @@ export default function SignupConsolePage() {
   }, []);
 
   function selectSearchResult(result: PlaceSearchResult) {
+    const token = session?.access_token;
+    if (!token) {
+      setEnrichError("Sign in to enrich salon details.");
+      return;
+    }
+
     setSelectedFromSearch(true);
     setSearchQuery(result.name);
     setSalonName(result.name);
@@ -207,7 +220,7 @@ export default function SignupConsolePage() {
       {
         placeId: result.google_place_id ?? null,
         serpResult: result,
-        accessToken: session?.access_token ?? null,
+        accessToken: token,
       },
       (event) => {
         if (controller.signal.aborted) {
@@ -450,12 +463,17 @@ export default function SignupConsolePage() {
             <label className="flex flex-col gap-1 text-sm">
               Salon search
               <input
-                className="rounded border px-3 py-2"
+                className="rounded border px-3 py-2 disabled:bg-neutral-100"
+                disabled={!session?.access_token}
                 onChange={(e) => {
                   resetSearchSelection();
                   setSearchQuery(e.target.value);
                 }}
-                placeholder="Start typing your salon name…"
+                placeholder={
+                  session?.access_token
+                    ? "Start typing your salon name…"
+                    : "Sign in above to search…"
+                }
                 type="text"
                 value={searchQuery}
               />

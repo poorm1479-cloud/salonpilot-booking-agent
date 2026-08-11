@@ -16,8 +16,13 @@ from app.db.serpapi_client import (
     search_places,
 )
 from app.main import app
+from tests.auth_helpers import make_es256_access_token
 
 client = TestClient(app)
+
+
+def _auth_headers(user_id: str = "user-serpapi") -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_es256_access_token(sub=user_id)}"}
 
 SERPAPI_FIXTURE = {
     "local_results": [
@@ -148,7 +153,11 @@ def test_ip_rate_limiter_blocks_after_max_requests():
 
 @patch("app.api.tenants.search_places", return_value=[])
 def test_search_places_endpoint_rejects_short_query(mock_search):
-    response = client.get("/tenants/search-places", params={"query": "ab"})
+    response = client.get(
+        "/tenants/search-places",
+        params={"query": "ab"},
+        headers=_auth_headers(),
+    )
     assert response.status_code == 422
     mock_search.assert_not_called()
 
@@ -165,7 +174,11 @@ def test_search_places_endpoint_returns_results(mock_search):
         )
     ]
 
-    response = client.get("/tenants/search-places", params={"query": "salon"})
+    response = client.get(
+        "/tenants/search-places",
+        params={"query": "salon"},
+        headers=_auth_headers(),
+    )
 
     assert response.status_code == 200
     body = response.json()
@@ -173,7 +186,7 @@ def test_search_places_endpoint_returns_results(mock_search):
     assert body["results"][0]["google_place_id"] == "ChIJabc"
 
 
-@patch("app.api.rate_limit._serpapi_search_limiter")
+@patch("app.api.rate_limit._serpapi_user_limiter")
 @patch("app.api.tenants.search_places", return_value=[])
 def test_search_places_endpoint_applies_rate_limit_dependency(
     mock_search,
@@ -181,7 +194,16 @@ def test_search_places_endpoint_applies_rate_limit_dependency(
 ):
     mock_limiter.check.side_effect = HTTPException(status_code=429, detail="limited")
 
-    response = client.get("/tenants/search-places", params={"query": "salon"})
+    response = client.get(
+        "/tenants/search-places",
+        params={"query": "salon"},
+        headers=_auth_headers(),
+    )
 
     assert response.status_code == 429
     mock_search.assert_not_called()
+
+
+def test_search_places_endpoint_rejects_anonymous():
+    response = client.get("/tenants/search-places", params={"query": "salon"})
+    assert response.status_code == 401

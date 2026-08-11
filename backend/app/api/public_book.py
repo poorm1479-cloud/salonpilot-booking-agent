@@ -1,11 +1,14 @@
-"""Public Book Link APIs (Browse & Pick) — service-role backed, no RLS for anon."""
+"""Public Book Link APIs (Browse & Pick).
+
+page / slots / create use the anon key + SECURITY DEFINER RPCs (no service-role
+table access). Chat sessions still use the elevated session path.
+"""
 
 from __future__ import annotations
 
 import logging
 import re
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from postgrest.exceptions import APIError
@@ -15,15 +18,13 @@ from app.api.rate_limit import (
     check_public_book_create_rate_limit,
     check_public_book_read_rate_limit,
 )
-from app.core.business_hours import resolve_day_hours
 from app.core.conversation.orchestrator import ConversationOrchestrator
 from app.core.session_manager.manager import SessionManager
-from app.db.booking_repository import BookingRepository, SlotConflictError
-from app.db.booking_time import booking_window_to_utc
+from app.db.public_book_repository import PublicBookRepository
 from app.db.tenant_repository import PublicBookTenant, TenantRepository
 from app.dependencies import (
-    get_booking_repository,
     get_conversation_orchestrator,
+    get_public_book_repository,
     get_session_manager,
     get_tenant_repository,
 )
@@ -122,17 +123,23 @@ def _normalize_time(value: str) -> str:
     return trimmed
 
 
-def _service_out(service) -> PublicServiceOut:
+def _service_out(raw: dict) -> PublicServiceOut:
     return PublicServiceOut(
-        id=service.id,
-        name=service.name,
-        duration_minutes=service.duration_minutes,
-        price_min=service.price_min,
-        price_max=service.price_max,
-        price_unit=service.price_unit,
-        category=service.category,
-        requires_consultation=service.requires_consultation,
+        id=str(raw["id"]),
+        name=str(raw["name"]),
+        duration_minutes=int(raw["duration_minutes"]),
+        price_min=_optional_float(raw.get("price_min")),
+        price_max=_optional_float(raw.get("price_max")),
+        price_unit=str(raw["price_unit"]) if raw.get("price_unit") is not None else None,
+        category=str(raw.get("category") or "General"),
+        requires_consultation=bool(raw.get("requires_consultation") or False),
     )
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None:
+        return None
+    return float(value)
 
 
 @router.get(
@@ -142,24 +149,25 @@ def _service_out(service) -> PublicServiceOut:
 )
 def get_public_book_page(
     slug: str,
-    tenant_repository: TenantRepository = Depends(get_tenant_repository),
-    booking_repository: BookingRepository = Depends(get_booking_repository),
+    public_book_repository: PublicBookRepository = Depends(get_public_book_repository),
 ) -> PublicBookPageResponse:
-    tenant = _require_public_tenant(slug, tenant_repository)
-    services = booking_repository.list_active_services(tenant.tenant_id)
-    if not services:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Booking page not found",
-        )
+    normalized = _validate_slug(slug)
+    payload = public_book_repository.get_page(normalized)
+    services_raw = payload.get("services") or []
     return PublicBookPageResponse(
-        slug=tenant.public_slug,
-        name=tenant.name,
-        address=tenant.address,
-        timezone=tenant.timezone,
-        business_hours=tenant.business_hours,
-        amenities=tenant.amenities,
-        services=[_service_out(service) for service in services],
+        slug=str(payload.get("slug") or normalized),
+        name=str(payload.get("name") or ""),
+        address=(
+            str(payload["address"]).strip()
+            if payload.get("address") is not None and str(payload["address"]).strip()
+            else None
+        ),
+        timezone=str(payload.get("timezone") or ""),
+        business_hours=payload.get("business_hours")
+        if isinstance(payload.get("business_hours"), dict)
+        else None,
+        amenities=[str(item) for item in (payload.get("amenities") or [])],
+        services=[_service_out(service) for service in services_raw],
     )
 
 
@@ -173,61 +181,26 @@ def get_public_book_slots(
     service_id: str = Query(..., min_length=1),
     day: str = Query(..., alias="date", min_length=10, max_length=10),
     staff_id: str | None = Query(default=None),
-    tenant_repository: TenantRepository = Depends(get_tenant_repository),
-    booking_repository: BookingRepository = Depends(get_booking_repository),
+    public_book_repository: PublicBookRepository = Depends(get_public_book_repository),
 ) -> PublicSlotsResponse:
-    tenant = _require_public_tenant(slug, tenant_repository)
+    normalized = _validate_slug(slug)
     target_date = _parse_date(day)
-
-    active = {
-        s.id: s for s in booking_repository.list_active_services(tenant.tenant_id)
-    }
-    service = active.get(service_id)
-    if service is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Service is not available",
-        )
-
-    default_staff = booking_repository.get_default_staff(tenant.tenant_id)
-    if default_staff is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No staff available",
-        )
-    if staff_id and staff_id != default_staff.id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Staff is not available",
-        )
-    staff = default_staff
-
-    try:
-        day_hours = resolve_day_hours(tenant.business_hours, target_date)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Business hours misconfigured",
-        ) from exc
-
-    slots = booking_repository.find_available_slots(
-        tenant.tenant_id,
-        staff.id,
-        service.duration_minutes,
+    payload = public_book_repository.list_slots(
+        normalized,
+        service_id,
         target_date,
-        staff.name,
-        tenant.timezone,
-        day_hours,
+        staff_id,
     )
+    slots_raw = payload.get("slots") or []
     return PublicSlotsResponse(
         slots=[
             PublicSlotOut(
-                date=slot.date,
-                time=slot.time,
-                staff_id=staff.id,
-                staff_name=staff.name,
+                date=str(slot["date"]),
+                time=str(slot["time"]),
+                staff_id=str(slot["staff_id"]),
+                staff_name=str(slot["staff_name"]),
             )
-            for slot in slots
+            for slot in slots_raw
         ]
     )
 
@@ -241,10 +214,9 @@ def get_public_book_slots(
 def create_public_booking(
     slug: str,
     body: PublicCreateBookingRequest,
-    tenant_repository: TenantRepository = Depends(get_tenant_repository),
-    booking_repository: BookingRepository = Depends(get_booking_repository),
+    public_book_repository: PublicBookRepository = Depends(get_public_book_repository),
 ) -> PublicCreateBookingResponse:
-    tenant = _require_public_tenant(slug, tenant_repository)
+    normalized = _validate_slug(slug)
     booking_date = _parse_date(body.date)
     booking_time = _normalize_time(body.time)
     customer_name = body.customer_name.strip()
@@ -255,113 +227,26 @@ def create_public_booking(
         )
     phone = _normalize_phone(body.customer_phone)
 
-    active = {
-        s.id: s for s in booking_repository.list_active_services(tenant.tenant_id)
-    }
-    service = active.get(body.service_id)
-    if service is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Service is not available",
-        )
-
-    default_staff = booking_repository.get_default_staff(tenant.tenant_id)
-    if default_staff is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No staff available",
-        )
-    if body.staff_id and body.staff_id != default_staff.id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Staff is not available",
-        )
-    staff = default_staff
-
-    try:
-        tz = ZoneInfo(tenant.timezone)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Tenant timezone misconfigured",
-        ) from exc
-
-    now_local = datetime.now(tz)
-    start_local = datetime.strptime(
-        f"{booking_date.isoformat()} {booking_time}",
-        "%Y-%m-%d %H:%M",
-    ).replace(tzinfo=tz)
-    if start_local < now_local:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot book a time in the past",
-        )
-
-    try:
-        day_hours = resolve_day_hours(tenant.business_hours, booking_date)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Business hours misconfigured",
-        ) from exc
-    if day_hours is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Salon is closed on this day",
-        )
-
-    available = booking_repository.find_available_slots(
-        tenant.tenant_id,
-        staff.id,
-        service.duration_minutes,
-        booking_date,
-        staff.name,
-        tenant.timezone,
-        day_hours,
-    )
-    if not any(slot.time == booking_time for slot in available):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="That time is no longer available",
-        )
-
-    customer = booking_repository.get_or_create_customer(
-        tenant.tenant_id,
-        phone,
-        customer_name,
-    )
-    start_utc, end_utc = booking_window_to_utc(
-        booking_date.isoformat(),
-        booking_time,
-        service.duration_minutes,
-        tenant.timezone,
-    )
-    try:
-        record = booking_repository.create_booking(
-            tenant.tenant_id,
-            service.id,
-            staff.id,
-            customer.id,
-            start_utc,
-            end_utc,
-        )
-    except SlotConflictError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="That time is no longer available",
-        ) from exc
-
     # notes intentionally unused until a public notes column exists
     _ = body.notes
 
-    return PublicCreateBookingResponse(
-        booking_id=record.id,
-        status=record.status,
-        service_name=service.name,
-        date=booking_date.isoformat(),
+    payload = public_book_repository.create_booking(
+        slug=normalized,
+        service_id=body.service_id,
+        day=booking_date,
         time=booking_time,
-        staff_name=staff.name,
         customer_name=customer_name,
+        customer_phone=phone,
+        staff_id=body.staff_id,
+    )
+    return PublicCreateBookingResponse(
+        booking_id=str(payload["booking_id"]),
+        status=str(payload["status"]),
+        service_name=str(payload["service_name"]),
+        date=str(payload["date"]),
+        time=str(payload["time"]),
+        staff_name=str(payload["staff_name"]),
+        customer_name=str(payload["customer_name"]),
     )
 
 

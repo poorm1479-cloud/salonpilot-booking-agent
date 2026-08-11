@@ -22,9 +22,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SalonPilot — Built for Solo Stylists",
+  title: "SalonPilot — The all-in-one workspace for solo stylists",
   description:
-    "Everything your chair needs. Simple and affordable booking for solo stylists — $19/month.",
+    "Booking, reminders, clients, and payments — in one clean tool built for stylists who work alone. From $15/month.",
   icons: {
     icon: [{ url: "/brand/favicon.svg", type: "image/svg+xml" }],
     apple: [{ url: "/brand/sp-logo.png", type: "image/png" }],

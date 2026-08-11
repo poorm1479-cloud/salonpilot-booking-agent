@@ -1071,32 +1071,23 @@ def test_fetch_place_details_live():
     assert isinstance(details.lng, float)
 
 
-def test_search_places_and_enrich_remain_callable_without_auth():
-    """Pre-signup preview stays anonymous; auth is optional for higher quotas."""
-    with patch("app.api.tenants.search_places", return_value=[]):
-        response = client.get("/tenants/search-places", params={"query": "salon"})
-    assert response.status_code == 200
+def test_search_places_and_enrich_require_auth():
+    """Costly search/enrich APIs must not be callable anonymously."""
+    response = client.get("/tenants/search-places", params={"query": "salon"})
+    assert response.status_code == 401
 
-    async def _empty_stream(_request):
-        if False:  # pragma: no cover - makes this an async generator
-            yield None
-
-    with patch(
-        "app.api.tenants.enrich_salon_onboarding_stream",
-        side_effect=_empty_stream,
-    ):
-        response = client.post(
-            "/tenants/enrich-onboarding",
-            json={
-                "serp_result": {
-                    "name": "Mock",
-                    "formatted_address": "1 Main",
-                    "lat": 1.0,
-                    "lng": 2.0,
-                }
-            },
-        )
-    assert response.status_code == 200
+    response = client.post(
+        "/tenants/enrich-onboarding",
+        json={
+            "serp_result": {
+                "name": "Mock",
+                "formatted_address": "1 Main",
+                "lat": 1.0,
+                "lng": 2.0,
+            }
+        },
+    )
+    assert response.status_code == 401
 
 
 def test_invalid_bearer_on_search_places_returns_401():
@@ -1108,34 +1099,33 @@ def test_invalid_bearer_on_search_places_returns_401():
     assert response.status_code == 401
 
 
-def test_xff_spoof_ignored_when_trusted_proxy_count_zero(monkeypatch):
-    from app.api.rate_limit import (
-        IPRateLimiter,
-        get_client_ip,
-        reset_serpapi_search_rate_limiter,
-    )
+def test_search_places_rate_limit_is_per_authenticated_user(monkeypatch):
+    from app.api.rate_limit import IPRateLimiter, reset_serpapi_search_rate_limiter
 
-    monkeypatch.setenv("TRUSTED_PROXY_COUNT", "0")
     reset_serpapi_search_rate_limiter()
-
-    # Replace anonymous limiter with a tiny window for the real peer IP.
     tiny = IPRateLimiter(max_requests=1, window_seconds=60)
-    monkeypatch.setattr("app.api.rate_limit._serpapi_search_limiter", tiny)
+    monkeypatch.setattr("app.api.rate_limit._serpapi_user_limiter", tiny)
 
     with patch("app.api.tenants.search_places", return_value=[]):
         first = client.get(
             "/tenants/search-places",
             params={"query": "salon"},
-            headers={"X-Forwarded-For": "203.0.113.9"},
+            headers=_auth_headers("user-rate-1"),
         )
-        second = client.get(
+        second_same_user = client.get(
             "/tenants/search-places",
             params={"query": "salon"},
-            headers={"X-Forwarded-For": "198.51.100.7"},
+            headers=_auth_headers("user-rate-1"),
+        )
+        other_user = client.get(
+            "/tenants/search-places",
+            params={"query": "salon"},
+            headers=_auth_headers("user-rate-2"),
         )
 
     assert first.status_code == 200
-    assert second.status_code == 429
+    assert second_same_user.status_code == 429
+    assert other_user.status_code == 200
 
 
 def test_get_client_ip_uses_xff_only_when_trusted(monkeypatch):

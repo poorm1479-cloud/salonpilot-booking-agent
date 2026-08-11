@@ -48,7 +48,8 @@ cp .env.example .env
 | `GROQ_API_KEY` | Groq API key for NLU (optional if using OpenAI or mock) |
 | `OPENAI_API_KEY` | OpenAI API key for NLU (optional) |
 | `SUPABASE_URL` | Supabase project URL (required for DB-backed features) |
-| `SUPABASE_SERVICE_ROLE_KEY` | Service role key for server-side Supabase client |
+| `SUPABASE_SERVICE_ROLE_KEY` | Service role key for elevated server-side Supabase access |
+| `SUPABASE_ANON_KEY` | Anon key for Public Book RPCs (required for `/public/book` page/slots/create) |
 | `NLU_MOCK_FALLBACK` | When `true` (default), uses mock NLU if LLM providers are unavailable |
 
 Run the API (default port **8000**):

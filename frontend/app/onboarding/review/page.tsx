@@ -212,6 +212,11 @@ export default function OnboardingReviewPage() {
       alert("Enter a website URL");
       return;
     }
+    const token = session?.access_token;
+    if (!token) {
+      alert("Sign in to import from a website.");
+      return;
+    }
 
     setImportBusy(true);
     setImportFailed(false);
@@ -229,7 +234,7 @@ export default function OnboardingReviewPage() {
             lng: 0,
             website: url,
           },
-          accessToken: session?.access_token ?? null,
+          accessToken: token,
         },
         (event) => {
           setLogLines((prev) => [...prev, eventLogLine(event)]);

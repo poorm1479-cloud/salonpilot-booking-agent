@@ -13,6 +13,7 @@ from app.core.session_manager.store import SessionStore
 from app.core.session_manager.supabase_store import SupabaseSessionStore
 from app.core.actions.booking import BookingAction
 from app.db.booking_repository import BookingRepository
+from app.db.public_book_repository import PublicBookRepository
 from app.db.tenant_repository import TenantRepository
 from app.db.twilio_number_service import TwilioNumberService
 
@@ -65,9 +66,13 @@ def get_tenant_repository() -> TenantRepository:
 
 
 @lru_cache
+def get_public_book_repository() -> PublicBookRepository:
+    return PublicBookRepository()
+
+
+@lru_cache
 def get_twilio_number_service() -> TwilioNumberService:
     return TwilioNumberService()
-
 
 @lru_cache
 def get_conversation_orchestrator() -> ConversationOrchestrator:

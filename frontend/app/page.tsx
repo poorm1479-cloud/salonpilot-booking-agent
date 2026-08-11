@@ -54,10 +54,10 @@ export default function HomePage() {
           minHeight: "100dvh",
           display: "grid",
           placeItems: "center",
-          background: "#0E1621",
-          color: "#8B9BAA",
+          background: "#08090A",
+          color: "#8A8F98",
           fontFamily:
-            "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
           fontSize: 14,
         }}
       >

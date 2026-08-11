@@ -16,6 +16,7 @@ from app.schemas.onboarding import (
     ServiceCatalog,
     ServiceCatalogItem,
 )
+from tests.auth_helpers import make_es256_access_token
 
 
 @pytest.fixture(autouse=True)
@@ -35,6 +36,10 @@ _SERP = {
     "google_place_id": "ChIJmock",
     "website": "https://mock-salon.test",
 }
+
+
+def _auth_headers(user_id: str = "user-enrich") -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_es256_access_token(sub=user_id)}"}
 
 
 def _parse_sse(body: str) -> list[dict]:
@@ -97,7 +102,11 @@ def test_enrich_stream_emits_skae_result() -> None:
         "app.api.tenants.enrich_salon_onboarding_stream",
         side_effect=fake_stream,
     ):
-        response = client.post("/tenants/enrich-onboarding", json={"serp_result": _SERP})
+        response = client.post(
+            "/tenants/enrich-onboarding",
+            json={"serp_result": _SERP},
+            headers=_auth_headers(),
+        )
 
     assert response.status_code == 200
     assert "text/event-stream" in response.headers["content-type"]
@@ -108,6 +117,15 @@ def test_enrich_stream_emits_skae_result() -> None:
     assert result_events[0]["data"]["service_catalog"]["provider_used"] == "openai"
 
 
+def test_enrich_onboarding_requires_auth() -> None:
+    response = client.post("/tenants/enrich-onboarding", json={"serp_result": _SERP})
+    assert response.status_code == 401
+
+
 def test_enrich_onboarding_requires_serp_result() -> None:
-    response = client.post("/tenants/enrich-onboarding", json={})
+    response = client.post(
+        "/tenants/enrich-onboarding",
+        json={},
+        headers=_auth_headers(),
+    )
     assert response.status_code == 422

@@ -16,6 +16,20 @@ export type TenantStudioUpdate = {
   phone?: string | null;
 };
 
+export type TenantBusinessInfo = {
+  name: string;
+  address: string;
+  business_phone: string | null;
+  website: string | null;
+};
+
+export type TenantBusinessInfoUpdate = {
+  name: string;
+  address: string;
+  businessPhone?: string | null;
+  website?: string | null;
+};
+
 const PLACEHOLDER_SALON_NAME = "My salon";
 const PLACEHOLDER_ADDRESS = "Address pending";
 const PLACEHOLDER_ZIP = "10001";
@@ -101,6 +115,61 @@ export async function updateTenantStudio(
       name,
       address,
       transfer_phone_number: phone,
+    })
+    .eq("id", tenantId);
+
+  if (error) {
+    throw new SignupApiError(error.message);
+  }
+}
+
+export async function getTenantBusinessInfo(
+  supabase: SupabaseClient,
+  tenantId: string,
+): Promise<TenantBusinessInfo> {
+  const { data, error } = await supabase
+    .from("tenants")
+    .select("name, address, business_phone, website")
+    .eq("id", tenantId)
+    .maybeSingle();
+
+  if (error) {
+    throw new SignupApiError(error.message);
+  }
+  if (!data) {
+    throw new SignupApiError("Salon not found.");
+  }
+
+  return {
+    name: typeof data.name === "string" ? data.name : "",
+    address: typeof data.address === "string" ? data.address : "",
+    business_phone:
+      typeof data.business_phone === "string" ? data.business_phone : null,
+    website: typeof data.website === "string" ? data.website : null,
+  };
+}
+
+export async function updateTenantBusinessInfo(
+  supabase: SupabaseClient,
+  tenantId: string,
+  input: TenantBusinessInfoUpdate,
+): Promise<void> {
+  const name = input.name.trim();
+  const address = input.address.trim();
+  if (!name || !address) {
+    throw new SignupApiError("Business name and address are required.");
+  }
+
+  const businessPhone = input.businessPhone?.trim() || null;
+  const website = input.website?.trim() || null;
+
+  const { error } = await supabase
+    .from("tenants")
+    .update({
+      name,
+      address,
+      business_phone: businessPhone,
+      website,
     })
     .eq("id", tenantId);
 

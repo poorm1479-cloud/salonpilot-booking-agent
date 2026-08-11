@@ -5,26 +5,24 @@ import {
   Ban,
   BarChart3,
   Bell,
+  Bot,
   CalendarDays,
   Cake,
   CheckCircle2,
   CircleHelp,
   Clock3,
   CreditCard,
+  Eye,
   Ghost,
-  Globe,
   Home,
-  Camera,
   Link2,
   Lock,
   Mail,
   MessageCircle,
-  Moon,
-  QrCode,
+  PhoneCall,
   Scissors,
   Smartphone,
   Timer,
-  Upload,
   Wallet,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -36,19 +34,24 @@ import {
   getTenantCalendarContext,
   listSettingsServices,
 } from "@/lib/bookings-api";
-import { findExistingTenantId } from "@/lib/ensure-tenant";
+import {
+  findExistingTenantId,
+  getTenantBusinessInfo,
+} from "@/lib/ensure-tenant";
+import {
+  formatReminderOffsetLabel,
+  getOrCreateTenantNotificationSettings,
+  nextReminderOffsetHours,
+  updateTenantNotificationSettings,
+  type TenantNotificationSettingsPatch,
+} from "@/lib/notification-settings";
 import {
   hoursFromBusinessHoursPayload,
   summarizeBusinessHours,
 } from "@/lib/onboarding-hours";
+import { planLabel, planSubtitle } from "@/lib/pricing-plans";
 import { getTenantBookLink } from "@/lib/signup-api";
 import { getSupabase } from "@/lib/supabase";
-import {
-  APPEARANCE_CHANGE_EVENT,
-  applyColorMode,
-  getStoredColorMode,
-  resolveScheme,
-} from "@/lib/theme";
 
 type IconTone =
   | "accent"
@@ -101,26 +104,6 @@ const TONE_STYLE: Record<IconTone, CSSProperties> = {
   pink: { background: "rgba(255, 107, 107, 0.12)", color: "#FF6B6B" },
   yellow: { background: "rgba(255, 214, 10, 0.12)", color: "#E6C200" },
 };
-
-function planLabel(plan: string | null | undefined): string {
-  if (plan === "pro") {
-    return "Pro · $19/mo";
-  }
-  if (plan === "salon") {
-    return "Salon · Custom";
-  }
-  return "Free";
-}
-
-function planSubtitle(plan: string | null | undefined): string {
-  if (plan === "pro") {
-    return "Pro plan · $19/month";
-  }
-  if (plan === "salon") {
-    return "Salon plan";
-  }
-  return "Free plan";
-}
 
 function displayBookUrl(url: string): string {
   return url.replace(/^https?:\/\//, "");
@@ -201,11 +184,15 @@ export function SettingsScreen() {
   const [emailOn, setEmailOn] = useState(true);
   const [birthdayOn, setBirthdayOn] = useState(true);
   const [inactiveOn, setInactiveOn] = useState(true);
+  const [reminderOffsetHours, setReminderOffsetHours] = useState(24);
+  const [notifReady, setNotifReady] = useState(false);
+  const [notifSaving, setNotifSaving] = useState(false);
+  const [tenantId, setTenantId] = useState<string | null>(null);
   const [autoConfirmOn, setAutoConfirmOn] = useState(false);
   const [paymentsOn, setPaymentsOn] = useState(false);
   const [depositOn, setDepositOn] = useState(false);
-  const [darkModeOn, setDarkModeOn] = useState(false);
 
+  const [businessInfoSummary, setBusinessInfoSummary] = useState("Loading…");
   const [hoursSummary, setHoursSummary] = useState("Loading…");
   const [servicesSummary, setServicesSummary] = useState("Loading…");
   const [bookUrl, setBookUrl] = useState("");
@@ -214,29 +201,28 @@ export function SettingsScreen() {
   const email = session.user.email ?? null;
 
   useEffect(() => {
-    const sync = () => {
-      setDarkModeOn(resolveScheme(getStoredColorMode()) === "dark");
-    };
-    sync();
-    window.addEventListener(APPEARANCE_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(APPEARANCE_CHANGE_EVENT, sync);
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
 
     async function loadSummaries() {
       if (!supabase) {
+        setBusinessInfoSummary("Unavailable");
         setHoursSummary("Unavailable");
         setServicesSummary("Unavailable");
+        setNotifReady(false);
         return;
       }
       try {
-        const tenantId = await findExistingTenantId(supabase, session.user.id);
-        if (!tenantId) {
+        const nextTenantId = await findExistingTenantId(
+          supabase,
+          session.user.id,
+        );
+        if (!nextTenantId) {
           if (!cancelled) {
+            setBusinessInfoSummary("Not set up");
             setHoursSummary("Not set up");
             setServicesSummary("Not set up");
+            setTenantId(null);
+            setNotifReady(false);
           }
           return;
         }
@@ -245,19 +231,26 @@ export function SettingsScreen() {
           data: { session: activeSession },
         } = await supabase.auth.getSession();
 
-        const [ctx, services, link] = await Promise.all([
-          getTenantCalendarContext(supabase, tenantId),
-          listSettingsServices(supabase, tenantId),
+        const [info, ctx, services, link, notif] = await Promise.all([
+          getTenantBusinessInfo(supabase, nextTenantId),
+          getTenantCalendarContext(supabase, nextTenantId),
+          listSettingsServices(supabase, nextTenantId),
           activeSession?.access_token
-            ? getTenantBookLink(tenantId, activeSession.access_token).catch(
+            ? getTenantBookLink(nextTenantId, activeSession.access_token).catch(
                 () => null,
               )
             : Promise.resolve(null),
+          getOrCreateTenantNotificationSettings(supabase, nextTenantId),
         ]);
 
         if (cancelled) {
           return;
         }
+
+        setTenantId(nextTenantId);
+
+        const salonName = info.name.trim();
+        setBusinessInfoSummary(salonName || "Not set up");
 
         setHoursSummary(
           summarizeBusinessHours(
@@ -277,10 +270,20 @@ export function SettingsScreen() {
             typeof window !== "undefined" ? window.location.origin : "";
           setBookUrl(`${origin}/book/${link.public_slug}`);
         }
+
+        setPushOn(notif.push_enabled);
+        setSmsOn(notif.sms_reminders_enabled);
+        setEmailOn(notif.email_confirmations_enabled);
+        setBirthdayOn(notif.birthday_alerts_enabled);
+        setInactiveOn(notif.inactive_client_alerts_enabled);
+        setReminderOffsetHours(notif.reminder_offset_hours);
+        setNotifReady(true);
       } catch {
         if (!cancelled) {
+          setBusinessInfoSummary("Couldn’t load");
           setHoursSummary("Couldn’t load");
           setServicesSummary("Couldn’t load");
+          setNotifReady(false);
         }
       }
     }
@@ -319,28 +322,91 @@ export function SettingsScreen() {
     window.location.href = `sms:?&body=${body}`;
   }
 
-  async function handleShareNative() {
+  function handlePreviewBookingPage() {
     if (!bookUrl) {
       return;
     }
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: "Book with me",
-          text: "Book your next appointment",
-          url: bookUrl,
-        });
-        return;
-      } catch {
-        // Fall through to copy.
-      }
-    }
-    await handleCopyLink();
+    window.open(bookUrl, "_blank", "noopener,noreferrer");
   }
 
-  function handleDarkModeToggle() {
-    const next = darkModeOn ? "light" : "dark";
-    applyColorMode(next);
+  async function persistNotificationPatch(
+    patch: TenantNotificationSettingsPatch,
+    rollback: () => void,
+  ) {
+    if (!supabase || !tenantId || !notifReady) {
+      rollback();
+      return;
+    }
+    setNotifSaving(true);
+    try {
+      const saved = await updateTenantNotificationSettings(
+        supabase,
+        tenantId,
+        patch,
+      );
+      setPushOn(saved.push_enabled);
+      setSmsOn(saved.sms_reminders_enabled);
+      setEmailOn(saved.email_confirmations_enabled);
+      setBirthdayOn(saved.birthday_alerts_enabled);
+      setInactiveOn(saved.inactive_client_alerts_enabled);
+      setReminderOffsetHours(saved.reminder_offset_hours);
+    } catch {
+      rollback();
+    } finally {
+      setNotifSaving(false);
+    }
+  }
+
+  function handlePushChange(next: boolean) {
+    const prev = pushOn;
+    setPushOn(next);
+    void persistNotificationPatch({ push_enabled: next }, () => setPushOn(prev));
+  }
+
+  function handleSmsChange(next: boolean) {
+    const prev = smsOn;
+    setSmsOn(next);
+    void persistNotificationPatch(
+      { sms_reminders_enabled: next },
+      () => setSmsOn(prev),
+    );
+  }
+
+  function handleEmailChange(next: boolean) {
+    const prev = emailOn;
+    setEmailOn(next);
+    void persistNotificationPatch(
+      { email_confirmations_enabled: next },
+      () => setEmailOn(prev),
+    );
+  }
+
+  function handleBirthdayChange(next: boolean) {
+    const prev = birthdayOn;
+    setBirthdayOn(next);
+    void persistNotificationPatch(
+      { birthday_alerts_enabled: next },
+      () => setBirthdayOn(prev),
+    );
+  }
+
+  function handleInactiveChange(next: boolean) {
+    const prev = inactiveOn;
+    setInactiveOn(next);
+    void persistNotificationPatch(
+      { inactive_client_alerts_enabled: next },
+      () => setInactiveOn(prev),
+    );
+  }
+
+  function handleReminderTimingCycle() {
+    const prev = reminderOffsetHours;
+    const next = nextReminderOffsetHours(prev);
+    setReminderOffsetHours(next);
+    void persistNotificationPatch(
+      { reminder_offset_hours: next },
+      () => setReminderOffsetHours(prev),
+    );
   }
 
   const sections: SettingsSection[] = [
@@ -351,10 +417,10 @@ export function SettingsScreen() {
           id: "business-info",
           kind: "nav",
           label: "Business Info",
-          subtitle: "Name, address, phone, website",
+          subtitle: businessInfoSummary,
           icon: Home,
           tone: "accent",
-          onClick: () => router.push("/dashboard/book-link"),
+          onClick: () => router.push("/dashboard/settings/business-info"),
         },
         {
           id: "hours",
@@ -377,6 +443,29 @@ export function SettingsScreen() {
       ],
     },
     {
+      title: "AI",
+      rows: [
+        {
+          id: "ai-phone",
+          kind: "nav",
+          label: "AI Phone Answering",
+          subtitle: "Greeting, transfer number, call handling",
+          icon: PhoneCall,
+          tone: "indigo",
+          onClick: () => router.push("/dashboard/settings/ai-phone"),
+        },
+        {
+          id: "ai-agent",
+          kind: "nav",
+          label: "AI Agent",
+          subtitle: "Assistant tone and salon knowledge",
+          icon: Bot,
+          tone: "purple",
+          onClick: () => router.push("/dashboard/settings/ai-agent"),
+        },
+      ],
+    },
+    {
       title: "Notifications",
       rows: [
         {
@@ -387,7 +476,7 @@ export function SettingsScreen() {
           icon: Bell,
           tone: "warning",
           checked: pushOn,
-          onChange: setPushOn,
+          onChange: handlePushChange,
         },
         {
           id: "sms",
@@ -397,7 +486,7 @@ export function SettingsScreen() {
           icon: MessageCircle,
           tone: "accent",
           checked: smsOn,
-          onChange: setSmsOn,
+          onChange: handleSmsChange,
         },
         {
           id: "reminder-timing",
@@ -406,7 +495,11 @@ export function SettingsScreen() {
           subtitle: "When to send reminders",
           icon: AlarmClock,
           tone: "success",
-          value: "24h before",
+          value: formatReminderOffsetLabel(reminderOffsetHours),
+          onClick:
+            notifReady && !notifSaving
+              ? handleReminderTimingCycle
+              : undefined,
         },
         {
           id: "email",
@@ -416,7 +509,7 @@ export function SettingsScreen() {
           icon: Mail,
           tone: "pink",
           checked: emailOn,
-          onChange: setEmailOn,
+          onChange: handleEmailChange,
         },
         {
           id: "birthday",
@@ -426,7 +519,7 @@ export function SettingsScreen() {
           icon: Cake,
           tone: "yellow",
           checked: birthdayOn,
-          onChange: setBirthdayOn,
+          onChange: handleBirthdayChange,
         },
         {
           id: "inactive",
@@ -436,7 +529,7 @@ export function SettingsScreen() {
           icon: Ghost,
           tone: "pink",
           checked: inactiveOn,
-          onChange: setInactiveOn,
+          onChange: handleInactiveChange,
         },
       ],
     },
@@ -450,7 +543,7 @@ export function SettingsScreen() {
           subtitle: "Gap between appointments",
           icon: Timer,
           tone: "accent",
-          value: "15 min",
+          value: "Off",
         },
         {
           id: "advance",
@@ -517,30 +610,6 @@ export function SettingsScreen() {
       ],
     },
     {
-      title: "Appearance",
-      rows: [
-        {
-          id: "dark-mode",
-          kind: "toggle",
-          label: "Dark Mode",
-          subtitle: "Switch between dark and light theme",
-          icon: Moon,
-          tone: "accent",
-          checked: darkModeOn,
-          onChange: () => handleDarkModeToggle(),
-        },
-        {
-          id: "language",
-          kind: "nav",
-          label: "Language",
-          subtitle: "App display language",
-          icon: Globe,
-          tone: "warning",
-          value: "English",
-        },
-      ],
-    },
-    {
       title: "Account",
       rows: [
         {
@@ -550,14 +619,7 @@ export function SettingsScreen() {
           subtitle: planSubtitle(profile.selected_plan),
           icon: BarChart3,
           tone: "accent",
-        },
-        {
-          id: "export",
-          kind: "nav",
-          label: "Export Data",
-          subtitle: "Download clients, appointments as CSV",
-          icon: Upload,
-          tone: "success",
+          onClick: () => router.push("/dashboard/settings/subscription"),
         },
         {
           id: "password",
@@ -646,21 +708,11 @@ export function SettingsScreen() {
               <button
                 type="button"
                 className="sp-settings-share-btn"
-                onClick={() => router.push("/dashboard/book-link")}
-              >
-                <QrCode size={14} strokeWidth={1.85} aria-hidden />
-                QR Code
-              </button>
-              <button
-                type="button"
-                className="sp-settings-share-btn"
-                onClick={() => {
-                  void handleShareNative();
-                }}
+                onClick={handlePreviewBookingPage}
                 disabled={!bookUrl}
               >
-                <Camera size={14} strokeWidth={1.85} aria-hidden />
-                Instagram
+                <Eye size={14} strokeWidth={1.85} aria-hidden />
+                Preview
               </button>
             </div>
           </div>

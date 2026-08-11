@@ -1425,3 +1425,11 @@
   border-radius: 50%;
   background: var(--auth-ink);
 }
+
+.onboarding-pricing-features li.is-dim {
+  opacity: 0.45;
+}
+
+.onboarding-pricing-features li.is-dim::before {
+  opacity: 0.55;
+}

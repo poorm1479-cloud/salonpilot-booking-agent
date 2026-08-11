@@ -182,7 +182,7 @@ export default function OnboardingPage() {
           next = await saveSelectedPlanAndFinish(
             supabase,
             session.user.id,
-            "free",
+            "basic",
           );
           if (cancelled) {
             return;
@@ -499,7 +499,7 @@ export default function OnboardingPage() {
         const next = await saveSelectedPlanAndFinish(
           supabase,
           session.user.id,
-          "free",
+          "basic",
         );
         setProfile(next);
         if (sessionUserId) {
@@ -541,7 +541,7 @@ export default function OnboardingPage() {
       const next = await saveSelectedPlanAndFinish(
         supabase,
         session.user.id,
-        "free",
+        "basic",
       );
       setProfile(next);
 

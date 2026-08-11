@@ -2,7 +2,7 @@ import type { Session, SupabaseClient } from "@supabase/supabase-js";
 
 export type AccountIntent = "runs_salon" | "works_at_salon";
 
-export type SelectedPlan = "free" | "pro" | "salon";
+export type SelectedPlan = "basic" | "plus" | "premium";
 
 export type OnboardingStatus =
   | "pending"
@@ -185,6 +185,28 @@ export async function saveSelectedPlanAndFinish(
       selected_plan: selectedPlan,
       onboarding_status: "done",
       account_intent: "runs_salon",
+    })
+    .eq("id", userId)
+    .select(PROFILE_SELECT)
+    .single();
+
+  if (error) {
+    throw new ProfileApiError(error.message);
+  }
+  return data as Profile;
+}
+
+export async function updateSelectedPlan(
+  supabase: SupabaseClient,
+  userId: string,
+  selectedPlan: SelectedPlan,
+): Promise<Profile> {
+  await ensureProfileRow(supabase, userId);
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({
+      selected_plan: selectedPlan,
     })
     .eq("id", userId)
     .select(PROFILE_SELECT)

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { BrandLogoIcon } from "@/components/brand/BrandLogoIcon";
 import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
+import { PRICING_PLANS } from "@/lib/pricing-plans";
 import {
   APPEARANCE_CHANGE_EVENT,
   getStoredColorMode,
@@ -140,64 +141,6 @@ const CLIENTS = [
     tag: "INACTIVE",
     tagBg: "rgba(255,107,107,0.15)",
     tagColor: "#FF6B6B",
-  },
-] as const;
-
-const PRICING_PLANS = [
-  {
-    id: "basic",
-    name: "Basic",
-    description: "Everything you need to run bookings on your own.",
-    price: "$15",
-    featured: false,
-    badge: null as string | null,
-    badgeVariant: null as "default" | "premium" | null,
-    ctaVariant: "outline" as const,
-    features: [
-      { label: "Unlimited bookings & clients", dim: false },
-      { label: "Calendar — Day / 3-day / Month", dim: false },
-      { label: "SMS & email reminders", dim: false },
-      { label: "Your own booking link", dim: false },
-      { label: "AI Assistant", dim: true },
-      { label: "AI phone answering", dim: true },
-    ],
-  },
-  {
-    id: "plus",
-    name: "Plus",
-    description:
-      "Everything in Basic, plus an AI assistant that works while you cut.",
-    price: "$29",
-    featured: true,
-    badge: "Most popular",
-    badgeVariant: "default" as const,
-    ctaVariant: "primary" as const,
-    features: [
-      { label: "Everything in Basic", dim: false },
-      { label: "AI Assistant (schedule Q&A, drafts)", dim: false },
-      { label: "Client tags, photos & retention alerts", dim: false },
-      { label: "Optional payments, 0% commission", dim: false },
-      { label: "Priority email support", dim: false },
-      { label: "AI phone answering", dim: true },
-    ],
-  },
-  {
-    id: "premium",
-    name: "Premium",
-    description:
-      "A dedicated AI receptionist that answers calls while you work.",
-    price: "$59",
-    featured: false,
-    badge: "AI phone line",
-    badgeVariant: "premium" as const,
-    ctaVariant: "outline" as const,
-    features: [
-      { label: "Everything in Plus", dim: false },
-      { label: "Dedicated AI phone number", dim: false },
-      { label: "AI answers & books calls for you", dim: false },
-      { label: "Missed-call follow-up texts", dim: false },
-      { label: "Priority support", dim: false },
-    ],
   },
 ] as const;
 
@@ -561,7 +504,7 @@ export function LandingPage() {
               </ul>
               <Link
                 className={
-                  plan.ctaVariant === "primary"
+                  plan.featured
                     ? "lp-btn lp-btn-primary lp-btn-lg lp-btn-block"
                     : "lp-btn lp-btn-outline lp-btn-lg lp-btn-block"
                 }

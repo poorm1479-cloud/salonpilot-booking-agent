@@ -18,6 +18,7 @@ import { DashboardNav } from "@/components/dashboard/shell/DashboardNav";
 import { findExistingTenantId } from "@/lib/ensure-tenant";
 import { getTenantStudioName } from "@/lib/bookings-api";
 import { fetchMyProfile, type Profile } from "@/lib/profile-api";
+import { planNavLabel } from "@/lib/pricing-plans";
 import { getSupabase } from "@/lib/supabase";
 
 import "@/components/dashboard/agent/agent-chat.css";
@@ -178,12 +179,7 @@ export function DashboardShell({ children }: DashboardShellProps) {
     );
   }
 
-  const planLabel =
-    contextValue.profile.selected_plan === "pro"
-      ? "Pro plan"
-      : contextValue.profile.selected_plan === "salon"
-        ? "Salon plan"
-        : "Free plan";
+  const planLabel = planNavLabel(contextValue.profile.selected_plan);
 
   return (
     <DashboardContext.Provider value={contextValue}>

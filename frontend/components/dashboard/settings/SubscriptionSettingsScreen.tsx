@@ -1,10 +1,9 @@
 "use client";
 
-import { ChevronLeft } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
+import { SettingsCategoryLayout } from "@/components/dashboard/settings/SettingsCategoryLayout";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
 import {
   normalizeSelectedPlan,
@@ -14,13 +13,10 @@ import {
   ProfileApiError,
   updateSelectedPlan,
   type SelectedPlan,
-} from "@/lib/profile-api";
-import { getSupabase } from "@/lib/supabase";
-
-import "@/components/auth/auth.css";
+} from "@/lib/supabase/profile";
+import { getSupabase } from "@/lib/supabase/client";
 
 export function SubscriptionSettingsScreen() {
-  const router = useRouter();
   const supabase = getSupabase();
   const { profile, session, refreshProfile } = useDashboard();
   const [selected, setSelected] = useState<SelectedPlan>(
@@ -57,93 +53,78 @@ export function SubscriptionSettingsScreen() {
   }
 
   return (
-    <div className="sp-screen sp-screen-settings sp-profile-edit">
-      <div className="sp-settings-sticky">
-        <header className="sp-detail-nav">
-          <button
-            type="button"
-            className="sp-detail-back"
-            onClick={() => router.push("/dashboard/settings")}
-          >
-            <ChevronLeft size={22} strokeWidth={2} aria-hidden />
-            Settings
-          </button>
-          <ColorModeToggle />
-        </header>
-
-        <header className="sp-page-header">
-          <h1>Subscription</h1>
-        </header>
-      </div>
-
-      <div className="sp-settings-scroll">
-        <section className="sp-settings-block">
-          <div className="sp-settings-block-head">
-            <h2>Choose your plan</h2>
-          </div>
-          {error ? <p className="sp-field-error">{error}</p> : null}
-          <div
-            className="onboarding-pricing-list"
-            role="radiogroup"
-            aria-label="Subscription plans"
-          >
-            {PRICING_PLANS.map((plan) => {
-              const isSelected = selected === plan.id;
-              return (
-                <button
-                  key={plan.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  className={
-                    isSelected
-                      ? "onboarding-pricing-card is-selected"
-                      : "onboarding-pricing-card"
-                  }
-                  disabled={saving}
-                  onClick={() => {
-                    void handleSelect(plan.id);
-                  }}
-                >
-                  <div className="onboarding-pricing-card-top">
-                    <div className="onboarding-pricing-name-row">
-                      <span className="onboarding-pricing-name">
-                        {plan.name}
+    <SettingsCategoryLayout title="Subscription">
+      <section className="sp-settings-block">
+        <div className="sp-settings-block-head">
+          <h2>Choose your plan</h2>
+        </div>
+        {error ? <p className="sp-field-error">{error}</p> : null}
+        <div
+          className="sp-subscription-plan-list"
+          role="radiogroup"
+          aria-label="Subscription plans"
+        >
+          {PRICING_PLANS.map((plan) => {
+            const isSelected = selected === plan.id;
+            return (
+              <button
+                key={plan.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                className={
+                  isSelected
+                    ? "sp-subscription-plan-card is-selected"
+                    : "sp-subscription-plan-card"
+                }
+                disabled={saving}
+                onClick={() => {
+                  void handleSelect(plan.id);
+                }}
+              >
+                <div className="sp-subscription-plan-card-top">
+                  <div className="sp-subscription-plan-name-row">
+                    <span className="sp-subscription-plan-name">{plan.name}</span>
+                    {isSelected ? (
+                      <span className="sp-subscription-plan-selected">
+                        <Check size={11} strokeWidth={2.5} aria-hidden />
+                        Current
                       </span>
-                      {plan.badge ? (
-                        <span className="onboarding-pricing-badge">
-                          {plan.badge}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="onboarding-pricing-price">
-                      <span className="onboarding-pricing-amount">
-                        {plan.price}
-                      </span>
-                      <span className="onboarding-pricing-period">
-                        per month
-                      </span>
-                    </div>
-                  </div>
-                  <p className="onboarding-pricing-summary">
-                    {plan.description}
-                  </p>
-                  <ul className="onboarding-pricing-features">
-                    {plan.features.map((feature) => (
-                      <li
-                        key={feature.label}
-                        className={feature.dim ? "is-dim" : undefined}
+                    ) : plan.badge ? (
+                      <span
+                        className={
+                          plan.badgeVariant === "premium"
+                            ? "sp-subscription-plan-badge is-premium"
+                            : "sp-subscription-plan-badge"
+                        }
                       >
-                        {feature.label}
-                      </li>
-                    ))}
-                  </ul>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-    </div>
+                        {plan.badge}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="sp-subscription-plan-price">
+                    <span className="sp-subscription-plan-amount">
+                      {plan.price}
+                    </span>
+                    <span className="sp-subscription-plan-period">per month</span>
+                  </div>
+                </div>
+                <p className="sp-subscription-plan-summary">{plan.description}</p>
+                <ul className="sp-subscription-plan-features">
+                  {plan.features.map((feature) => (
+                    <li
+                      key={feature.label}
+                      className={feature.dim ? "is-dim" : undefined}
+                    >
+                      {feature.label}
+                    </li>
+                  ))}
+                </ul>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </SettingsCategoryLayout>
   );
 }

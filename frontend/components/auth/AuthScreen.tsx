@@ -3,18 +3,13 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
-import { getSupabase } from "@/lib/supabase";
-import {
-  APPEARANCE_CHANGE_EVENT,
-  getStoredColorMode,
-  resolveScheme,
-  type ResolvedScheme,
-} from "@/lib/theme";
+import { BrandMoodAside } from "@/components/brand/BrandMoodAside";
+import { fetchMyProfile } from "@/lib/supabase/profile";
+import { getSupabase } from "@/lib/supabase/client";
 
 import { AuthForm, type AuthMode } from "./AuthForm";
 
-import "./auth-screen.css";
+import "./auth.css";
 
 type AuthScreenProps = {
   mode: AuthMode;
@@ -27,22 +22,12 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   const isLogin = mode === "login";
   const switchHref = isLogin ? "/auth/signup" : "/auth/login";
 
-  const [scheme, setScheme] = useState<ResolvedScheme>("light");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-
-  useEffect(() => {
-    const sync = () => {
-      setScheme(resolveScheme(getStoredColorMode()));
-    };
-    sync();
-    window.addEventListener(APPEARANCE_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(APPEARANCE_CHANGE_EVENT, sync);
-  }, []);
 
   useEffect(() => {
     if (!isLogin) {
@@ -116,13 +101,28 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
     setBusy(true);
     try {
       if (isLogin) {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: trimmedEmail,
-          password,
-        });
+        const { data: signInData, error: signInError } =
+          await supabase.auth.signInWithPassword({
+            email: trimmedEmail,
+            password,
+          });
         if (signInError) {
           setError(signInError.message);
           return;
+        }
+        const nextSession = signInData.session;
+        if (nextSession) {
+          try {
+            const profile = await fetchMyProfile(supabase, nextSession);
+            router.push(
+              profile.onboarding_status === "done"
+                ? "/dashboard"
+                : "/onboarding",
+            );
+            return;
+          } catch {
+            // Fall through to onboarding if profile cannot be read yet.
+          }
         }
         router.push("/onboarding");
         return;
@@ -147,29 +147,43 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   }
 
   return (
-    <div className="as-root" data-theme={scheme}>
-      <ColorModeToggle className="as-theme-toggle" />
-
-      <AuthForm
-        mode={mode}
-        email={email}
-        password={password}
-        showPassword={showPassword}
-        busy={busy}
-        error={error}
-        info={info}
-        switchHref={switchHref}
-        onEmailChange={setEmail}
-        onPasswordChange={setPassword}
-        onTogglePassword={() => setShowPassword((value) => !value)}
-        onForgotPassword={() => {
-          void handleForgotPassword();
-        }}
-        onSocialClick={handleSocialClick}
-        onSubmit={() => {
-          void handleSubmit();
-        }}
-      />
+    <div className="as-root">
+      <div className="as-layout">
+        <BrandMoodAside
+          title={
+            isLogin
+              ? "Your salon, one calm desk"
+              : "Start managing your salon"
+          }
+          body={
+            isLogin
+              ? "Bookings, clients, and hours — ready when you are."
+              : "Set up your booking page in minutes. No clutter, just the workday."
+          }
+        />
+        <div className="as-main">
+          <AuthForm
+            mode={mode}
+            email={email}
+            password={password}
+            showPassword={showPassword}
+            busy={busy}
+            error={error}
+            info={info}
+            switchHref={switchHref}
+            onEmailChange={setEmail}
+            onPasswordChange={setPassword}
+            onTogglePassword={() => setShowPassword((value) => !value)}
+            onForgotPassword={() => {
+              void handleForgotPassword();
+            }}
+            onSocialClick={handleSocialClick}
+            onSubmit={() => {
+              void handleSubmit();
+            }}
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -180,11 +194,10 @@ export function AuthScreen({ mode }: AuthScreenProps) {
       fallback={
         <div
           className="as-root"
-          data-theme="light"
           style={{
             display: "grid",
             placeItems: "center",
-            color: "#8B9BAA",
+            color: "var(--brand-muted)",
             fontSize: 14,
           }}
         >

@@ -2,13 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, Clock3, Users } from "lucide-react";
+import {
+  CalendarCheck,
+  CalendarDays,
+  Menu,
+  Users,
+} from "lucide-react";
 
-/** Primary tabs — Today / Calendar / Clients. */
 const NAV_ITEMS = [
-  { href: "/dashboard", label: "Today", icon: Clock3, exact: true },
+  { href: "/dashboard", label: "Today", icon: CalendarCheck, exact: true },
   { href: "/dashboard/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/dashboard/clients", label: "Clients", icon: Users },
+  { href: "/dashboard/settings", label: "More", icon: Menu },
 ] as const;
 
 function isActive(pathname: string, href: string, exact?: boolean) {
@@ -20,12 +25,14 @@ function isActive(pathname: string, href: string, exact?: boolean) {
 
 type DashboardNavProps = {
   initials: string;
+  avatarUrl?: string | null;
   studioName?: string;
   planLabel: string;
 };
 
 export function DashboardNav({
   initials,
+  avatarUrl,
   studioName = "Luna Hair Studio",
   planLabel,
 }: DashboardNavProps) {
@@ -53,7 +60,7 @@ export function DashboardNav({
                 className={active ? "sp-nav-link is-active" : "sp-nav-link"}
                 aria-current={active ? "page" : undefined}
               >
-                <Icon size={22} strokeWidth={1.75} aria-hidden />
+                <Icon size={20} strokeWidth={active ? 2.1 : 1.75} aria-hidden />
                 <span>{item.label}</span>
               </Link>
             </li>
@@ -64,7 +71,12 @@ export function DashboardNav({
       <div className="sp-nav-footer">
         <Link href="/dashboard/settings" className="sp-nav-studio">
           <div className="sp-nav-avatar" aria-hidden>
-            {initials}
+            {avatarUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={avatarUrl} alt="" />
+            ) : (
+              initials
+            )}
           </div>
           <div className="sp-nav-studio-copy">
             <strong>{studioName}</strong>

@@ -1,16 +1,39 @@
+/** Direct Supabase access for dashboard customers/clients (RLS). Not an HTTP API. */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type ClientAvatarTone =
-  | "purple"
-  | "green"
-  | "blue"
-  | "orange"
-  | "pink"
-  | "teal";
+import type { BookingTone } from "@/lib/supabase/bookings";
+import { BOOKING_TONES, resolveBookingTone } from "@/lib/supabase/bookings";
 
-export type BookingTone = "green" | "blue" | "orange" | "purple";
+export type { BookingTone } from "@/lib/supabase/bookings";
 
-export type ClientTag = "vip" | "new" | "regular";
+export type ClientAvatarTone = BookingTone;
+
+export type ClientTag = "vip" | "new";
+
+export type ClientNameTag = "vip" | "new" | "inactive";
+
+export const CLIENT_STATUS_OPTIONS: ReadonlyArray<{
+  id: ClientTag;
+  label: string;
+}> = [
+  { id: "vip", label: "VIP" },
+  { id: "new", label: "NEW" },
+];
+
+/** Pick one stored manual tag when legacy rows contain several. */
+export function primaryClientTag(tags: ClientTag[]): ClientTag | null {
+  if (tags.includes("vip")) {
+    return "vip";
+  }
+  if (tags.includes("new")) {
+    return "new";
+  }
+  return null;
+}
+
+export function tagsFromPrimaryStatus(tag: ClientTag | null): ClientTag[] {
+  return tag ? [tag] : [];
+}
 
 export type ClientVisit = {
   id: string;
@@ -62,18 +85,7 @@ export type ClientOption = {
   phone: string;
 };
 
-const AVATAR_TONES: ClientAvatarTone[] = [
-  "purple",
-  "green",
-  "blue",
-  "orange",
-  "pink",
-  "teal",
-];
-
-const BOOKING_TONES: BookingTone[] = ["green", "blue", "orange", "purple"];
-
-const ALLOWED_TAGS = new Set<ClientTag>(["vip", "new", "regular"]);
+const ALLOWED_TAGS = new Set<ClientTag>(["vip", "new"]);
 
 const RECENT_VISIT_LIMIT = 8;
 const INACTIVE_AFTER_DAYS = 30;
@@ -93,6 +105,8 @@ type CustomerRow = {
 type ServiceEmbed = {
   name: string | null;
   duration_minutes: number | null;
+  category?: string | null;
+  tone?: string | null;
   price: number | string | null;
   price_min: number | string | null;
 };
@@ -118,6 +132,8 @@ const BOOKING_SELECT = `
   services (
     name,
     duration_minutes,
+    category,
+    tone,
     price,
     price_min
   )
@@ -253,7 +269,11 @@ function mapVisit(booking: BookingRow): ClientVisit {
     durationLabel: formatDuration(service?.duration_minutes),
     priceLabel: price > 0 ? formatMoney(price) : "—",
     price,
-    tone: BOOKING_TONES[hashToneIndex(serviceName, BOOKING_TONES.length)]!,
+    tone: resolveBookingTone({
+      tone: service?.tone,
+      category: service?.category,
+      serviceName,
+    }),
     startIso: booking.start_time,
   };
 }
@@ -263,7 +283,24 @@ function normalizePhone(phone: string): string {
 }
 
 function normalizeEmail(email: string | undefined): string {
-  return email?.trim() ?? "";
+  const value = email?.trim() ?? "";
+  if (!value) {
+    return "";
+  }
+  const normalized = value.toLowerCase();
+  if (!isOptionalEmailValid(normalized)) {
+    throw new ClientsApiError("Enter a valid email address.");
+  }
+  return normalized;
+}
+
+/** Empty is allowed; non-empty must look like an email address. */
+export function isOptionalEmailValid(email: string): boolean {
+  const value = email.trim();
+  if (!value) {
+    return true;
+  }
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.toLowerCase());
 }
 
 function normalizeBirthday(birthday: string | undefined): string {
@@ -281,13 +318,8 @@ function normalizeTags(tags: ClientTag[] | undefined): ClientTag[] {
   if (!tags?.length) {
     return [];
   }
-  const next: ClientTag[] = [];
-  for (const tag of tags) {
-    if (ALLOWED_TAGS.has(tag) && !next.includes(tag)) {
-      next.push(tag);
-    }
-  }
-  return next;
+  const valid = tags.filter((tag) => ALLOWED_TAGS.has(tag));
+  return tagsFromPrimaryStatus(primaryClientTag(valid));
 }
 
 function normalizePreferences(preferences: string[] | undefined): string[] {
@@ -301,9 +333,8 @@ function parseTags(raw: string[] | null | undefined): ClientTag[] {
   if (!raw?.length) {
     return [];
   }
-  return normalizeTags(
-    raw.filter((tag): tag is ClientTag => ALLOWED_TAGS.has(tag as ClientTag)),
-  );
+  const valid = raw.filter((tag): tag is ClientTag => ALLOWED_TAGS.has(tag as ClientTag));
+  return normalizeTags(valid);
 }
 
 function assertNamePhone(name: string, phone: string): void {
@@ -412,6 +443,17 @@ export function getClientDisplayTags(
   return tags;
 }
 
+/** Status badges shown beside a client name (VIP / NEW / INACTIVE only). */
+export function getClientNameTags(
+  client: Pick<SalonClient, "tags" | "lastVisitIso" | "createdAtIso">,
+  now = new Date(),
+): ClientNameTag[] {
+  return getClientDisplayTags(client, now).filter(
+    (tag): tag is ClientNameTag =>
+      tag === "vip" || tag === "new" || tag === "inactive",
+  );
+}
+
 function mapCustomer(
   row: CustomerRow,
   bookingsByCustomer: Map<string, BookingRow[]>,
@@ -450,7 +492,7 @@ function mapCustomer(
     lastVisitIso: last?.start_time ?? "",
     clientSince: formatClientSince(row.created_at),
     avatarTone:
-      AVATAR_TONES[hashToneIndex(row.id, AVATAR_TONES.length)] ?? "purple",
+      BOOKING_TONES[hashToneIndex(row.id, BOOKING_TONES.length)] ?? "accent",
     recentVisits,
     createdAtIso: row.created_at,
   };

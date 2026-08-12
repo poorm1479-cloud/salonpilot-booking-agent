@@ -6,7 +6,7 @@ import type { Session } from "@supabase/supabase-js";
 
 import { PhoneProvisioningStatus } from "@/components/PhoneProvisioningStatus";
 import { EnrichmentProgress } from "@/components/EnrichmentProgress";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase/client";
 import {
   createTenant,
   enrichOnboardingStream,
@@ -17,7 +17,7 @@ import {
   type EnrichProgressEvent,
   type OnboardingEnrichmentResult,
   type PlaceSearchResult,
-} from "@/lib/signup-api";
+} from "@/lib/http/signup";
 
 import { TENANT_STORAGE_KEY } from "@/lib/tenant-storage";
 

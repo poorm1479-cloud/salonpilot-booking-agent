@@ -8,7 +8,7 @@ button.sp-scheme-icon-toggle {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  color: var(--lp-sub, var(--as-sub, var(--ob-sub, var(--bk-sub, var(--sp-muted, #6b7b8a)))));
+  color: var(--brand-muted);
   cursor: pointer;
   display: inline-flex;
   align-items: center;

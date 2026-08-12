@@ -6,7 +6,7 @@ import {
   getTenant,
   retryPhoneProvisioning,
   SignupApiError,
-} from "@/lib/signup-api";
+} from "@/lib/http/signup";
 
 type PhoneProvisioningStatusProps = {
   tenantId: string;

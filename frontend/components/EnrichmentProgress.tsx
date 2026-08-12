@@ -7,7 +7,7 @@ import type {
   EnrichStage,
   OnboardingEnrichmentResult,
   SalonProfile,
-} from "@/lib/signup-api";
+} from "@/lib/http/signup";
 
 type StageState = {
   status: "pending" | "started" | "done" | "done_with_warnings" | "skipped" | "failed";

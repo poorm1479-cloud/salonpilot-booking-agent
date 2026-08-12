@@ -5,13 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { BusinessHoursEditor } from "@/components/onboarding/BusinessHoursEditor";
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
-import {
-  BookingsApiError,
-  getTenantCalendarContext,
-} from "@/lib/bookings-api";
-import { findExistingTenantId } from "@/lib/ensure-tenant";
 import {
   defaultHours,
   hoursFromBusinessHoursPayload,
@@ -20,18 +14,21 @@ import {
   type DayHoursRow,
   type DayKey,
 } from "@/lib/onboarding-hours";
-import { SignupApiError, updateBusinessHours } from "@/lib/signup-api";
-import { getSupabase } from "@/lib/supabase";
+import {
+  getBusinessHours,
+  SignupApiError,
+  updateBusinessHours,
+} from "@/lib/http/signup";
 
 import "@/components/auth/auth.css";
 
 export function BusinessHoursSettingsScreen() {
   const router = useRouter();
-  const { session } = useDashboard();
+  const { session, tenantId: bootTenantId } = useDashboard();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(null);
+  const [tenantId, setTenantId] = useState<string | null>(bootTenantId);
   const [hours, setHours] = useState<Record<DayKey, DayHoursRow>>(defaultHours);
 
   useEffect(() => {
@@ -41,23 +38,19 @@ export function BusinessHoursSettingsScreen() {
       setLoading(true);
       setError(null);
       try {
-        const supabase = getSupabase();
-        if (!supabase) {
-          throw new BookingsApiError("Supabase is not configured.");
-        }
-        const nextTenantId = await findExistingTenantId(
-          supabase,
-          session.user.id,
-        );
+        const nextTenantId = bootTenantId;
         if (!nextTenantId) {
-          throw new BookingsApiError("No salon found for this account.");
+          throw new SignupApiError("No salon found for this account.");
         }
-        const ctx = await getTenantCalendarContext(supabase, nextTenantId);
+        const result = await getBusinessHours(
+          nextTenantId,
+          session.access_token,
+        );
         if (cancelled) {
           return;
         }
         setTenantId(nextTenantId);
-        setHours(hoursFromBusinessHoursPayload(ctx.businessHours));
+        setHours(hoursFromBusinessHoursPayload(result.business_hours));
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -75,7 +68,7 @@ export function BusinessHoursSettingsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [session.user.id]);
+  }, [bootTenantId, session.access_token]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,7 +89,7 @@ export function BusinessHoursSettingsScreen() {
         session.access_token,
         toBusinessHoursPayload(hours),
       );
-      router.push("/dashboard/settings");
+      router.push("/dashboard/settings/salon");
     } catch (err) {
       setError(
         err instanceof SignupApiError
@@ -118,12 +111,11 @@ export function BusinessHoursSettingsScreen() {
           <button
             type="button"
             className="sp-detail-back"
-            onClick={() => router.push("/dashboard/settings")}
+            onClick={() => router.push("/dashboard/settings/salon")}
           >
             <ChevronLeft size={22} strokeWidth={2} aria-hidden />
-            Settings
+            Your Salon
           </button>
-          <ColorModeToggle />
         </header>
 
         <header className="sp-page-header">
@@ -159,7 +151,7 @@ export function BusinessHoursSettingsScreen() {
           type="button"
           className="sp-btn sp-btn-ghost"
           disabled={saving || loading}
-          onClick={() => router.push("/dashboard/settings")}
+          onClick={() => router.push("/dashboard/settings/salon")}
         >
           Cancel
         </button>

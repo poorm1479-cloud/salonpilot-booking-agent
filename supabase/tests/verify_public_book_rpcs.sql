@@ -75,7 +75,12 @@ BEGIN
     'pb-rpc-salon',
     v_service_id,
     v_open_date,
-    v_slots->'slots'->0->>'time',
+    (
+      SELECT slot ->> 'time'
+      FROM jsonb_array_elements(v_slots->'slots') AS slot
+      WHERE COALESCE((slot ->> 'available')::boolean, true)
+      LIMIT 1
+    ),
     'Ada Lovelace',
     '+15551234567',
     NULL
@@ -83,7 +88,44 @@ BEGIN
   IF v_booking->>'booking_id' IS NULL THEN
     RAISE EXCEPTION 'create_public_booking missing booking_id: %', v_booking;
   END IF;
-  RAISE NOTICE 'PASS: anon create_public_booking';
+  IF v_booking->>'status' IS DISTINCT FROM 'held' THEN
+    RAISE EXCEPTION 'expected held status by default, got %', v_booking;
+  END IF;
+  RAISE NOTICE 'PASS: anon create_public_booking (held by default)';
+
+  -- Auto-confirm should create confirmed bookings.
+  PERFORM set_config('role', 'postgres', true);
+  INSERT INTO tenant_booking_rules (tenant_id, auto_confirm_enabled)
+  VALUES (v_tenant_id, true)
+  ON CONFLICT (tenant_id) DO UPDATE
+    SET auto_confirm_enabled = EXCLUDED.auto_confirm_enabled;
+
+  v_slots := list_public_book_slots(
+    'pb-rpc-salon',
+    v_service_id,
+    v_open_date + 1,
+    NULL
+  );
+  PERFORM set_config('role', 'anon', true);
+  v_booking := create_public_booking(
+    'pb-rpc-salon',
+    v_service_id,
+    v_open_date + 1,
+    (
+      SELECT slot ->> 'time'
+      FROM jsonb_array_elements(v_slots->'slots') AS slot
+      WHERE COALESCE((slot ->> 'available')::boolean, true)
+      LIMIT 1
+    ),
+    'Ada Lovelace',
+    '+15551234568',
+    NULL,
+    'ada@example.com'
+  );
+  IF v_booking->>'status' IS DISTINCT FROM 'confirmed' THEN
+    RAISE EXCEPTION 'expected confirmed status with auto-confirm, got %', v_booking;
+  END IF;
+  RAISE NOTICE 'PASS: anon create_public_booking (auto-confirm)';
 
   -- Raw table access as anon must fail (no GRANT).
   BEGIN

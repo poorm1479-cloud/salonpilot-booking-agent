@@ -2,31 +2,70 @@
 
 import { ChevronLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
 import {
-  findExistingTenantId,
+  extractZipFromAddress,
+  notifyTenantTimezoneChange,
+} from "@/lib/address-timezone";
+import { syncTenantBookSlugFromBrandName } from "@/lib/book-link-slug";
+import {
+  fetchIanaTimezones,
+  resolveTimezoneFromZip,
+  SignupApiError,
+} from "@/lib/http/signup";
+import {
   getTenantBusinessInfo,
   updateTenantBusinessInfo,
-} from "@/lib/ensure-tenant";
-import { SignupApiError } from "@/lib/signup-api";
-import { getSupabase } from "@/lib/supabase";
+} from "@/lib/supabase/ensure-tenant";
+import { getSupabase } from "@/lib/supabase/client";
 
 import "@/components/auth/auth.css";
 
+const ZIP_TIMEZONE_DEBOUNCE_MS = 450;
+
 export function BusinessInfoSettingsScreen() {
   const router = useRouter();
-  const { session } = useDashboard();
+  const { tenantId: bootTenantId, session } = useDashboard();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(null);
+  const [tenantId, setTenantId] = useState<string | null>(bootTenantId);
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
+  const [zipCode, setZipCode] = useState("");
   const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
+  const [timezone, setTimezone] = useState("");
+  const [ianaTimezones, setIanaTimezones] = useState<string[]>([]);
+  const [autoResolvedTimezone, setAutoResolvedTimezone] = useState<string | null>(
+    null,
+  );
+  const [timezoneResolveBusy, setTimezoneResolveBusy] = useState(false);
+  const [timezoneResolveError, setTimezoneResolveError] = useState<string | null>(
+    null,
+  );
+  const [savedName, setSavedName] = useState("");
+  const lastResolvedZipRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void fetchIanaTimezones()
+      .then((zones) => {
+        if (!cancelled) {
+          setIanaTimezones(zones);
+        }
+      })
+      .catch(() => {
+        // Select still works with the current timezone value.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,10 +78,7 @@ export function BusinessInfoSettingsScreen() {
         if (!supabase) {
           throw new SignupApiError("Supabase is not configured.");
         }
-        const nextTenantId = await findExistingTenantId(
-          supabase,
-          session.user.id,
-        );
+        const nextTenantId = bootTenantId;
         if (!nextTenantId) {
           throw new SignupApiError("No salon found for this account.");
         }
@@ -52,9 +88,14 @@ export function BusinessInfoSettingsScreen() {
         }
         setTenantId(nextTenantId);
         setName(info.name);
+        setSavedName(info.name);
         setAddress(info.address);
         setPhone(info.business_phone ?? "");
         setWebsite(info.website ?? "");
+        setTimezone(info.timezone);
+        const zip = extractZipFromAddress(info.address) ?? "";
+        setZipCode(zip);
+        lastResolvedZipRef.current = zip || null;
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -74,7 +115,55 @@ export function BusinessInfoSettingsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [session.user.id]);
+  }, [bootTenantId]);
+
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+
+    const zip = zipCode.trim();
+    if (zip.length < 5) {
+      setTimezoneResolveBusy(false);
+      setTimezoneResolveError(null);
+      setAutoResolvedTimezone(null);
+      if (zip.length === 0) {
+        lastResolvedZipRef.current = null;
+      }
+      return;
+    }
+
+    if (zip === lastResolvedZipRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setTimezoneResolveBusy(true);
+        setTimezoneResolveError(null);
+        try {
+          const resolved = await resolveTimezoneFromZip(zip);
+          lastResolvedZipRef.current = zip;
+          setAutoResolvedTimezone(resolved);
+          setTimezone(resolved);
+        } catch (err) {
+          lastResolvedZipRef.current = null;
+          setAutoResolvedTimezone(null);
+          setTimezoneResolveError(
+            err instanceof SignupApiError
+              ? err.message
+              : "Could not detect timezone from zip code.",
+          );
+        } finally {
+          setTimezoneResolveBusy(false);
+        }
+      })();
+    }, ZIP_TIMEZONE_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [zipCode, loading]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,10 +183,26 @@ export function BusinessInfoSettingsScreen() {
       await updateTenantBusinessInfo(supabase, tenantId, {
         name,
         address,
+        zipCode,
+        timezone,
         businessPhone: phone,
         website,
       });
-      router.push("/dashboard/settings");
+      notifyTenantTimezoneChange(timezone);
+      const trimmedName = name.trim();
+      if (
+        trimmedName &&
+        trimmedName !== savedName.trim() &&
+        session.access_token
+      ) {
+        await syncTenantBookSlugFromBrandName(
+          tenantId,
+          session.access_token,
+          trimmedName,
+        );
+        setSavedName(trimmedName);
+      }
+      router.push("/dashboard/settings/salon");
     } catch (err) {
       setError(
         err instanceof SignupApiError
@@ -119,12 +224,11 @@ export function BusinessInfoSettingsScreen() {
           <button
             type="button"
             className="sp-detail-back"
-            onClick={() => router.push("/dashboard/settings")}
+            onClick={() => router.push("/dashboard/settings/salon")}
           >
             <ChevronLeft size={22} strokeWidth={2} aria-hidden />
-            Settings
+            Your Salon
           </button>
-          <ColorModeToggle />
         </header>
 
         <header className="sp-page-header">
@@ -168,6 +272,70 @@ export function BusinessInfoSettingsScreen() {
               </label>
 
               <label className="sp-field">
+                <span>Zip code</span>
+                <input
+                  name="zipCode"
+                  autoComplete="postal-code"
+                  inputMode="numeric"
+                  placeholder="e.g. 90210"
+                  value={zipCode}
+                  onChange={(event) => setZipCode(event.target.value)}
+                  required
+                  disabled={saving}
+                />
+              </label>
+
+              <label className="sp-field">
+                <span>Timezone</span>
+                <select
+                  name="timezone"
+                  value={timezone}
+                  disabled={saving || ianaTimezones.length === 0}
+                  required
+                  onChange={(event) => {
+                    setTimezone(event.target.value);
+                  }}
+                >
+                  <option value="" disabled>
+                    {autoResolvedTimezone
+                      ? "Select timezone…"
+                      : "Enter zip code to detect…"}
+                  </option>
+                  {(ianaTimezones.length > 0
+                    ? ianaTimezones
+                    : timezone
+                      ? [timezone]
+                      : []
+                  ).map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                      {tz === autoResolvedTimezone ? " (detected)" : ""}
+                    </option>
+                  ))}
+                </select>
+                {timezoneResolveBusy ? (
+                  <span className="sp-field-hint">
+                    Detecting timezone from zip code…
+                  </span>
+                ) : null}
+                {!timezoneResolveBusy && autoResolvedTimezone ? (
+                  <span className="sp-field-hint">
+                    Detected from zip: {autoResolvedTimezone}
+                  </span>
+                ) : null}
+                {!timezoneResolveBusy &&
+                !autoResolvedTimezone &&
+                zipCode.trim().length < 5 ? (
+                  <span className="sp-field-hint">
+                    Enter your zip code to auto-detect timezone.
+                  </span>
+                ) : null}
+                {timezoneResolveError ? (
+                  <span className="sp-field-error">{timezoneResolveError}</span>
+                ) : null}
+              </label>
+
+              <label className="sp-field">
                 <span>Phone</span>
                 <input
                   name="phone"
@@ -205,14 +373,22 @@ export function BusinessInfoSettingsScreen() {
           type="button"
           className="sp-btn sp-btn-ghost"
           disabled={saving || loading}
-          onClick={() => router.push("/dashboard/settings")}
+          onClick={() => router.push("/dashboard/settings/salon")}
         >
           Cancel
         </button>
         <button
           type="submit"
           className="sp-btn sp-btn-primary"
-          disabled={saving || loading || !tenantId || !name.trim() || !address.trim()}
+          disabled={
+            saving ||
+            loading ||
+            !tenantId ||
+            !name.trim() ||
+            !address.trim() ||
+            !zipCode.trim() ||
+            !timezone.trim()
+          }
         >
           {saving ? "Saving…" : "Save changes"}
         </button>

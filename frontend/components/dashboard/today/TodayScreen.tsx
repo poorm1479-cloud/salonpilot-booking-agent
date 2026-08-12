@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
-import {
-  BookingAddSheet,
-  type BookingAddDraft,
-  type BookingAddPrefill,
+import type {
+  BookingAddDraft,
+  BookingAddPrefill,
 } from "@/components/dashboard/today/BookingAddSheet";
 import { BookingFab } from "@/components/dashboard/today/BookingFab";
 import { DateHeader } from "@/components/dashboard/today/DateHeader";
@@ -22,29 +22,36 @@ import {
 } from "@/components/dashboard/today/WeekStrip";
 import {
   aggregateDayMeta,
-  canvasWindowForDay,
   createBooking,
   dateFromDateKey,
   dateKeyFromLocalDate,
   filterBookingsForDateKey,
   formatClock,
-  getTenantCalendarContext,
   listActiveServices,
   listBookingsInRange,
   monthBoundsUtc,
   nowInTimeZone,
   resolveDayWindow,
+  timelineCanvasBounds,
   updateBookingTime,
   type CalendarBooking,
   type CalendarService,
-} from "@/lib/bookings-api";
+  type DayWindow,
+} from "@/lib/supabase/bookings";
 import {
   createClient,
   listClientOptions,
   type ClientOption,
-} from "@/lib/clients-api";
-import { findExistingTenantId } from "@/lib/ensure-tenant";
-import { getSupabase } from "@/lib/supabase";
+} from "@/lib/supabase/clients";
+import { getSupabase } from "@/lib/supabase/client";
+
+const BookingAddSheet = dynamic(
+  () =>
+    import("@/components/dashboard/today/BookingAddSheet").then((mod) => ({
+      default: mod.BookingAddSheet,
+    })),
+  { ssr: false },
+);
 
 function startOfDay(date = new Date()) {
   const d = new Date(date);
@@ -62,6 +69,23 @@ function addDays(date: Date, days: number) {
   return next;
 }
 
+function formatMonthLabel(date: Date) {
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+  });
+}
+
+function formatDaySummary(date: Date, count: number) {
+  const label = date.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    weekday: "long",
+  });
+  const apptLabel = count === 1 ? "appointment" : "appointments";
+  return `${label} · ${count} ${apptLabel}`;
+}
+
 function shortDate(date: Date) {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
@@ -71,7 +95,8 @@ function threeDayAnchor(centeredOn: Date) {
 }
 
 export function TodayScreen() {
-  const { session } = useDashboard();
+  const { tenantId: bootTenantId, timezone: bootTimezone, businessHours: bootBusinessHours } =
+    useDashboard();
   const supabase = getSupabase();
 
   const [selectedDate, setSelectedDate] = useState(() => startOfDay());
@@ -82,14 +107,12 @@ export function TodayScreen() {
   const [viewMode, setViewMode] = useState<CalendarViewMode>("day");
   const [toast, setToast] = useState<string | null>(null);
 
-  const [timezone, setTimezone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York",
-  );
+  const [timezone, setTimezone] = useState(bootTimezone);
   const [businessHours, setBusinessHours] = useState<Record<
     string,
     unknown
-  > | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(null);
+  > | null>(bootBusinessHours);
+  const [tenantId, setTenantId] = useState<string | null>(bootTenantId);
   const [monthBookings, setMonthBookings] = useState<CalendarBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +161,23 @@ export function TodayScreen() {
 
   const isToday = selectedKey === now.dateKey;
 
+  const viewingToday = useMemo(() => {
+    if (viewMode === "3day") {
+      return [0, 1, 2].some(
+        (offset) =>
+          dateKeyFromLocalDate(addDays(threeDayStart, offset)) === now.dateKey,
+      );
+    }
+    if (viewMode === "month") {
+      const todayDate = dateFromDateKey(now.dateKey);
+      return (
+        viewMonth.getFullYear() === todayDate.getFullYear() &&
+        viewMonth.getMonth() === todayDate.getMonth()
+      );
+    }
+    return selectedKey === now.dateKey;
+  }, [viewMode, threeDayStart, viewMonth, selectedKey, now.dateKey]);
+
   useEffect(() => {
     if (!supabase) {
       setLoading(false);
@@ -151,10 +191,9 @@ export function TodayScreen() {
 
     void (async () => {
       try {
-        const nextTenantId = await findExistingTenantId(
-          supabase,
-          session.user.id,
-        );
+        const nextTenantId =
+          bootTenantId ??
+          null;
         if (!nextTenantId) {
           if (!cancelled) {
             setTenantId(null);
@@ -165,7 +204,13 @@ export function TodayScreen() {
           return;
         }
 
-        const ctx = await getTenantCalendarContext(supabase, nextTenantId);
+        if (bootTimezone) {
+          setTimezone(bootTimezone);
+        }
+        if (bootBusinessHours !== undefined) {
+          setBusinessHours(bootBusinessHours);
+        }
+
         const monthKeys = new Set([
           viewMonthKey,
           selectedMonthKey,
@@ -192,13 +237,11 @@ export function TodayScreen() {
           nextTenantId,
           fromIso,
           toIso,
-          ctx.timezone,
+          bootTimezone || timezone,
         );
 
         if (!cancelled) {
           setTenantId(nextTenantId);
-          setTimezone(ctx.timezone);
-          setBusinessHours(ctx.businessHours);
           setMonthBookings(bookings);
           setLoading(false);
         }
@@ -218,8 +261,11 @@ export function TodayScreen() {
       cancelled = true;
     };
   }, [
-    session.user.id,
+    bootBusinessHours,
+    bootTenantId,
+    bootTimezone,
     supabase,
+    timezone,
     viewMonthKey,
     selectedMonthKey,
     threeDayMonthKey,
@@ -298,36 +344,17 @@ export function TodayScreen() {
     [businessHours, selectedDate],
   );
 
-  const dayCanvas = useMemo(() => {
-    let start = Number.POSITIVE_INFINITY;
-    let end = Number.NEGATIVE_INFINITY;
-    let hasOpen = false;
+  const timelineCanvas = useMemo(() => timelineCanvasBounds(), []);
 
+  const dayOperatingWindowsByDateKey = useMemo(() => {
+    const map: Record<string, DayWindow> = {};
     for (const offset of [-1, 0, 1]) {
       const day = addDays(selectedDate, offset);
-      const window = resolveDayWindow(businessHours, day);
       const key = dateKeyFromLocalDate(day);
-      const bookings = dayBookingsByDateKey[key] ?? [];
-      const dayNowMin = key === now.dateKey ? now.minutes : null;
-      const canvasForDay = canvasWindowForDay(window, bookings, dayNowMin);
-      if (!window.closed || bookings.length > 0) {
-        hasOpen = true;
-      }
-      start = Math.min(start, canvasForDay.dayStartMin);
-      end = Math.max(end, canvasForDay.dayEndMin);
+      map[key] = resolveDayWindow(businessHours, day);
     }
-
-    if (!hasOpen || !Number.isFinite(start) || !Number.isFinite(end)) {
-      return { dayStartMin: 8 * 60, dayEndMin: 19 * 60 };
-    }
-    return { dayStartMin: start, dayEndMin: end };
-  }, [
-    selectedDate,
-    businessHours,
-    dayBookingsByDateKey,
-    now.dateKey,
-    now.minutes,
-  ]);
+    return map;
+  }, [selectedDate, businessHours]);
 
   const dayNowMin = [-1, 0, 1].some(
     (offset) =>
@@ -335,11 +362,6 @@ export function TodayScreen() {
   )
     ? now.minutes
     : null;
-
-  const threeDays = useMemo(
-    () => [0, 1, 2].map((offset) => addDays(threeDayStart, offset)),
-    [threeDayStart],
-  );
 
   /** Visible 3 days plus one peek on each side for column slide. */
   const threeBookingsByDateKey = useMemo(() => {
@@ -351,29 +373,15 @@ export function TodayScreen() {
     return map;
   }, [threeDayStart, monthBookings]);
 
-  const threeCanvas = useMemo(() => {
-    let start = Number.POSITIVE_INFINITY;
-    let end = Number.NEGATIVE_INFINITY;
-    let hasOpen = false;
-
-    for (const day of threeDays) {
-      const window = resolveDayWindow(businessHours, day);
+  const threeOperatingWindowsByDateKey = useMemo(() => {
+    const map: Record<string, DayWindow> = {};
+    for (const offset of [-1, 0, 1, 2, 3]) {
+      const day = addDays(threeDayStart, offset);
       const key = dateKeyFromLocalDate(day);
-      const bookings = threeBookingsByDateKey[key] ?? [];
-      const dayNowMin = key === now.dateKey ? now.minutes : null;
-      const canvasForDay = canvasWindowForDay(window, bookings, dayNowMin);
-      if (!window.closed || bookings.length > 0) {
-        hasOpen = true;
-      }
-      start = Math.min(start, canvasForDay.dayStartMin);
-      end = Math.max(end, canvasForDay.dayEndMin);
+      map[key] = resolveDayWindow(businessHours, day);
     }
-
-    if (!hasOpen || !Number.isFinite(start) || !Number.isFinite(end)) {
-      return { dayStartMin: 8 * 60, dayEndMin: 19 * 60 };
-    }
-    return { dayStartMin: start, dayEndMin: end };
-  }, [threeDays, businessHours, threeBookingsByDateKey, now.dateKey, now.minutes]);
+    return map;
+  }, [threeDayStart, businessHours]);
 
   const threeNowMin = [-1, 0, 1, 2, 3].some(
     (offset) =>
@@ -388,11 +396,13 @@ export function TodayScreen() {
       return `${shortDate(threeDayStart)} – ${shortDate(end)}`;
     }
     const source = viewMode === "month" ? viewMonth : selectedDate;
-    return source.toLocaleDateString("en-US", {
-      month: "long",
-      year: "numeric",
-    });
+    return formatMonthLabel(source);
   }, [viewMode, threeDayStart, viewMonth, selectedDate]);
+
+  const daySummary = useMemo(
+    () => formatDaySummary(selectedDate, dayBookings.length),
+    [selectedDate, dayBookings.length],
+  );
 
   const sheetDayWindow = useMemo(() => {
     if (!sheetPrefill) {
@@ -418,11 +428,22 @@ export function TodayScreen() {
     }
   }
 
-  function jumpToday() {
-    const next = dateFromDateKey(now.dateKey);
-    setSelectedDate(next);
-    setViewMonth(startOfMonth(next));
-    setThreeDayStart(threeDayAnchor(next));
+  function goToToday() {
+    const today = dateFromDateKey(now.dateKey);
+    setSelectedDate(today);
+    setViewMonth(startOfMonth(today));
+    setThreeDayStart(threeDayAnchor(today));
+  }
+
+  function shiftSelectedDate(delta: number) {
+    setSelectedDate((prev) => {
+      const next = startOfDay(addDays(prev, delta));
+      setViewMonth(startOfMonth(next));
+      if (viewMode === "3day") {
+        setThreeDayStart(threeDayAnchor(next));
+      }
+      return next;
+    });
   }
 
   function handleViewChange(next: CalendarViewMode) {
@@ -635,15 +656,18 @@ export function TodayScreen() {
     <div className="sp-screen sp-screen-today">
       <div className="sp-today-sticky">
         <DateHeader
-          isToday={isToday}
-          onJumpToday={jumpToday}
           monthLabel={navLabel}
-          onPrevMonth={navPrev}
-          onNextMonth={navNext}
+          isToday={viewingToday}
+          onToday={goToToday}
+          viewToggle={
+            <ViewToggle value={viewMode} onChange={handleViewChange} />
+          }
         />
-        <ViewToggle value={viewMode} onChange={handleViewChange} />
         {viewMode === "day" ? (
-          <WeekStrip days={monthStripDays} onSelect={selectDate} />
+          <>
+            <WeekStrip days={monthStripDays} onSelect={selectDate} />
+            <p className="sp-cal-day-summary">{daySummary}</p>
+          </>
         ) : null}
       </div>
 
@@ -655,16 +679,13 @@ export function TodayScreen() {
         ) : error ? (
           <p className="sp-timeline-status is-error">{error}</p>
         ) : viewMode === "day" ? (
-          <>
-            {dayWindow.closed && dayBookings.length === 0 ? (
-              <p className="sp-timeline-status">Closed today</p>
-            ) : null}
-            <ThreeDayView
-              variant="day"
-              startDate={selectedDate}
-              bookingsByDateKey={dayBookingsByDateKey}
-              dayStartMin={dayCanvas.dayStartMin}
-              dayEndMin={dayCanvas.dayEndMin}
+          <ThreeDayView
+            variant="day"
+            startDate={selectedDate}
+            bookingsByDateKey={dayBookingsByDateKey}
+            operatingWindowsByDateKey={dayOperatingWindowsByDateKey}
+            dayStartMin={timelineCanvas.dayStartMin}
+            dayEndMin={timelineCanvas.dayEndMin}
               todayKey={now.dateKey}
               nowMin={dayNowMin}
               onBookingClick={(booking) =>
@@ -672,16 +693,16 @@ export function TodayScreen() {
               }
               onSlotClick={(dateKey, startMin) => openAddSheet(startMin, dateKey)}
               onBookingMove={handleBookingMove}
-              onSwipePrev={() => selectDate(addDays(selectedDate, -1))}
-              onSwipeNext={() => selectDate(addDays(selectedDate, 1))}
-            />
-          </>
+              onSwipePrev={() => shiftSelectedDate(-1)}
+              onSwipeNext={() => shiftSelectedDate(1)}
+          />
         ) : viewMode === "3day" ? (
           <ThreeDayView
             startDate={threeDayStart}
             bookingsByDateKey={threeBookingsByDateKey}
-            dayStartMin={threeCanvas.dayStartMin}
-            dayEndMin={threeCanvas.dayEndMin}
+            operatingWindowsByDateKey={threeOperatingWindowsByDateKey}
+            dayStartMin={timelineCanvas.dayStartMin}
+            dayEndMin={timelineCanvas.dayEndMin}
             todayKey={now.dateKey}
             nowMin={threeNowMin}
             onBookingClick={(booking) =>

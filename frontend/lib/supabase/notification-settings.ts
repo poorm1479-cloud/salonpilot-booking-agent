@@ -1,4 +1,5 @@
-import { SignupApiError } from "@/lib/signup-api";
+/** Direct Supabase access for tenant notification settings (RLS). Not an HTTP API. */
+import { SignupApiError } from "@/lib/http/signup";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const REMINDER_OFFSET_HOURS_OPTIONS = [24, 12, 2, 1] as const;

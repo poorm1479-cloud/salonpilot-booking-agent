@@ -1,4 +1,4 @@
-import type { SelectedPlan } from "@/lib/profile-api";
+import type { SelectedPlan } from "@/lib/supabase/profile";
 
 export type PricingFeature = {
   label: string;
@@ -131,4 +131,9 @@ export function planNavLabel(plan: string | null | undefined): string {
     return "Basic plan";
   }
   return "No plan";
+}
+
+export function planHasAiAssistant(plan: string | null | undefined): boolean {
+  const normalized = normalizeSelectedPlan(plan);
+  return normalized === "plus" || normalized === "premium";
 }

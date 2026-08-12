@@ -329,7 +329,7 @@ class TenantRepository:
             self._client.table("services")
             .select(
                 "id, tenant_id, name, duration_minutes, price, price_min, price_max, "
-                "price_unit, category, service_type, requires_consultation, "
+                "price_unit, category, tone, image_url, image_urls, service_type, requires_consultation, "
                 "included_items, source, is_active, created_at"
             )
             .eq("tenant_id", tenant_id)
@@ -351,6 +351,29 @@ class TenantRepository:
             return []
         amenities = row.get("amenities") or []
         return [str(item) for item in amenities]
+
+    def get_business_hours(self, tenant_id: str) -> dict | None:
+        """Return tenants.business_hours JSONB, or raise if tenant missing.
+
+        Distinguishes missing tenant (TenantNotFoundError) from a null/empty
+        business_hours column (returns None or dict).
+        """
+        response = (
+            self._client.table("tenants")
+            .select("id, business_hours")
+            .eq("id", tenant_id)
+            .maybe_single()
+            .execute()
+        )
+        row = response.data
+        if not row:
+            raise TenantNotFoundError(f"Tenant not found: {tenant_id}")
+        hours = row.get("business_hours")
+        if hours is None:
+            return None
+        if not isinstance(hours, dict):
+            return None
+        return hours
 
     def replace_services_bulk(
         self,
@@ -475,6 +498,34 @@ class TenantRepository:
             amenities=[str(item) for item in amenities_raw],
             onboarding_completed=row.get("onboarding_completed_at") is not None,
         )
+
+    def get_owner_selected_plan(self, tenant_id: str) -> str | None:
+        member_response = (
+            self._client.table("tenant_members")
+            .select("auth_user_id")
+            .eq("tenant_id", tenant_id)
+            .eq("role", "owner")
+            .limit(1)
+            .execute()
+        )
+        members = member_response.data or []
+        if not members:
+            return None
+        owner_id = members[0].get("auth_user_id")
+        if not owner_id:
+            return None
+        profile_response = (
+            self._client.table("profiles")
+            .select("selected_plan")
+            .eq("id", str(owner_id))
+            .limit(1)
+            .execute()
+        )
+        profiles = profile_response.data or []
+        if not profiles:
+            return None
+        plan = profiles[0].get("selected_plan")
+        return str(plan) if plan is not None else None
 
     def update_public_slug(self, tenant_id: str, public_slug: str) -> str:
         try:

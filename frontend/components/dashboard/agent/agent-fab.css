@@ -1,0 +1,35 @@
+/* Dashboard AI Assistant FAB — loaded with AgentFab (not deferred with the panel). */
+
+.sp-agent-fab {
+  position: fixed;
+  right: var(--sp-fab-inset-x);
+  bottom: calc(var(--sp-fab-stack-bottom) + var(--sp-fab-size) + var(--sp-fab-gap));
+  width: var(--sp-fab-size);
+  height: var(--sp-fab-size);
+  border: none;
+  border-radius: 999px;
+  background: var(--sp-agent-fab, #6b4e63);
+  color: #fdf2fa;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--sp-agent-fab, #6b4e63) 28%, transparent);
+  cursor: pointer;
+  z-index: 30;
+  transition: transform 0.2s ease;
+}
+
+.sp-agent-fab:hover {
+  transform: scale(1.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-agent-fab,
+  .sp-fab {
+    transition: none;
+  }
+
+  .sp-agent-fab:hover,
+  .sp-fab:hover {
+    transform: none;
+  }
+}

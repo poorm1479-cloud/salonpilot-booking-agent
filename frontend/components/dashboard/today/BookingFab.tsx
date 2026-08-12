@@ -18,7 +18,7 @@ export function BookingFab({
       aria-label={ariaLabel}
       onClick={onClick}
     >
-      <Plus size={26} strokeWidth={2.25} aria-hidden />
+      <Plus size={24} strokeWidth={2.25} aria-hidden />
     </button>
   );
 }

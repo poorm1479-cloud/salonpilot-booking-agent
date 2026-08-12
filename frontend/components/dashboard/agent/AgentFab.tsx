@@ -2,6 +2,8 @@
 
 import { Sparkles } from "lucide-react";
 
+import "./agent-fab.css";
+
 type AgentFabProps = {
   onClick: () => void;
   hidden?: boolean;

@@ -2,8 +2,8 @@
 
 import { useEffect, useRef } from "react";
 
-import type { BookingTone, DayBookingMeta } from "@/lib/bookings-api";
-import { dateKeyFromLocalDate } from "@/lib/bookings-api";
+import type { DayBookingMeta } from "@/lib/supabase/bookings";
+import { dateKeyFromLocalDate } from "@/lib/supabase/bookings";
 
 export type WeekDay = {
   key: string;
@@ -12,7 +12,7 @@ export type WeekDay = {
   date: Date;
   selected: boolean;
   today: boolean;
-  tones: BookingTone[];
+  weekend: boolean;
 };
 
 type WeekStripProps = {
@@ -22,6 +22,7 @@ type WeekStripProps = {
 
 export function WeekStrip({ days, onSelect }: WeekStripProps) {
   const selectedRef = useRef<HTMLButtonElement>(null);
+  const selectedKey = days.find((day) => day.selected)?.key ?? null;
 
   useEffect(() => {
     const selected = selectedRef.current;
@@ -33,7 +34,7 @@ export function WeekStrip({ days, onSelect }: WeekStripProps) {
       inline: "center",
       block: "nearest",
     });
-  }, [days]);
+  }, [selectedKey]);
 
   return (
     <div className="sp-week-strip-wrap">
@@ -45,32 +46,63 @@ export function WeekStrip({ days, onSelect }: WeekStripProps) {
             type="button"
             role="tab"
             aria-selected={day.selected}
-            className={
-              day.selected
-                ? "sp-week-day is-selected"
-                : day.today
-                  ? "sp-week-day is-today"
-                  : "sp-week-day"
-            }
+            className={[
+              "sp-week-day",
+              day.selected ? "is-selected" : "",
+              day.today ? "is-today" : "",
+              day.weekend ? "is-weekend" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
             onClick={() => onSelect(day.date)}
           >
             <span className="sp-week-label">{day.label}</span>
             <span className="sp-week-num">{day.dayNum}</span>
-            <span className="sp-week-dots" aria-hidden>
-              {day.tones.length > 0
-                ? day.tones.map((tone, index) => (
-                    <i
-                      key={`${tone}-${index}`}
-                      className={`sp-week-dot is-${tone}`}
-                    />
-                  ))
-                : null}
-            </span>
           </button>
         ))}
       </div>
     </div>
   );
+}
+
+function startOfDay(date: Date) {
+  const next = new Date(date);
+  next.setHours(0, 0, 0, 0);
+  return next;
+}
+
+function addDays(date: Date, days: number) {
+  const next = startOfDay(date);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+/** Mon–Sun row for the week containing the selected date. */
+export function buildWeekStrip(
+  selected: Date,
+  todayKey: string,
+  _metaByDateKey: Record<string, DayBookingMeta> = {},
+): WeekDay[] {
+  const anchor = startOfDay(selected);
+  const dayOfWeek = anchor.getDay();
+  const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const monday = addDays(anchor, mondayOffset);
+  const selectedKey = dateKeyFromLocalDate(selected);
+
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = addDays(monday, index);
+    const key = dateKeyFromLocalDate(date);
+    const weekday = date.getDay();
+    return {
+      key,
+      label: date.toLocaleDateString("en-US", { weekday: "short" }),
+      dayNum: date.getDate(),
+      date,
+      selected: key === selectedKey,
+      today: key === todayKey,
+      weekend: weekday === 0 || weekday === 6,
+    };
+  });
 }
 
 /** Horizontal strip for every day in the selected month. */
@@ -88,7 +120,7 @@ export function buildMonthStrip(
     const dayNum = i + 1;
     const date = new Date(year, month, dayNum);
     const key = dateKeyFromLocalDate(date);
-    const meta = metaByDateKey[key];
+    const weekday = date.getDay();
     return {
       key,
       label: date.toLocaleDateString("en-US", { weekday: "short" }),
@@ -96,7 +128,7 @@ export function buildMonthStrip(
       date,
       selected: key === selectedKey,
       today: key === todayKey,
-      tones: meta?.tones.slice(0, 3) ?? [],
+      weekend: weekday === 0 || weekday === 6,
     };
   });
 }

@@ -1,0 +1,139 @@
+/* Shared atmospheric side panel for Auth / Onboarding / Book — prefix: bma- */
+
+.bma-aside {
+  position: relative;
+  display: none;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-self: stretch;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  padding: 40px 44px 48px;
+  background: var(--brand-surface);
+  color: var(--brand-text);
+  border-right: 1px solid var(--brand-border);
+  isolation: isolate;
+}
+
+.bma-mesh {
+  position: absolute;
+  inset: -20% -10% auto;
+  height: 75%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      circle at 28% 32%,
+      color-mix(in srgb, var(--brand-accent) 28%, transparent),
+      transparent 48%
+    ),
+    radial-gradient(
+      circle at 78% 18%,
+      color-mix(in srgb, var(--brand-accent-700) 22%, transparent),
+      transparent 46%
+    ),
+    radial-gradient(
+      circle at 50% 70%,
+      color-mix(in srgb, var(--brand-primary) 10%, transparent),
+      transparent 55%
+    );
+  filter: blur(36px);
+  opacity: 0.7;
+  animation: bma-drift 18s ease-in-out infinite alternate;
+}
+
+:root[data-scheme="dark"] .bma-mesh {
+  opacity: 1;
+}
+
+.bma-noise {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+:root[data-scheme="dark"] .bma-noise {
+  opacity: 0.045;
+}
+
+.bma-copy {
+  position: relative;
+  z-index: 2;
+  max-width: 360px;
+  animation: bma-rise 0.55s ease both;
+}
+
+.bma-mark {
+  width: 56px;
+  height: 62px;
+  margin-bottom: 22px;
+}
+
+.bma-mark .sp-brand-logo {
+  width: 100%;
+  height: 100%;
+}
+
+.bma-eyebrow {
+  display: block;
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brand-muted);
+}
+
+.bma-title {
+  margin: 0 0 12px;
+  font-size: clamp(28px, 2.6vw, 36px);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--brand-text);
+}
+
+.bma-body {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--brand-muted);
+  max-width: 32ch;
+}
+
+@keyframes bma-drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(2%, 3%, 0) scale(1.04);
+  }
+}
+
+@keyframes bma-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (min-width: 900px) {
+  .bma-aside {
+    display: flex;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bma-mesh,
+  .bma-copy {
+    animation: none;
+  }
+}

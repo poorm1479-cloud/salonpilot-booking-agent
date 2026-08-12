@@ -1,13 +1,13 @@
 /* Shared services import sheet — works in onboarding + dashboard */
 
 .sis-root {
-  --sis-bg: var(--sp-surface, #ffffff);
-  --sis-text: var(--sp-text, #1b2836);
-  --sis-sub: var(--sp-muted, #6b7b8a);
-  --sis-accent: var(--sp-accent, var(--ob-accent, #2aabee));
-  --sis-card: var(--sp-bg, #f4f6f8);
-  --sis-border: var(--sp-border, #d0d8e0);
-  --sis-backdrop: rgba(14, 22, 33, 0.48);
+  --sis-bg: var(--brand-surface);
+  --sis-text: var(--brand-text);
+  --sis-sub: var(--brand-muted);
+  --sis-accent: var(--brand-accent);
+  --sis-card: var(--brand-bg);
+  --sis-border: var(--brand-border);
+  --sis-backdrop: color-mix(in srgb, var(--brand-primary) 48%, transparent);
 
   position: fixed;
   inset: 0;
@@ -17,18 +17,8 @@
   justify-content: center;
 }
 
-.ob-root .sis-root {
-  --sis-bg: var(--ob-bg);
-  --sis-text: var(--ob-text);
-  --sis-sub: var(--ob-sub);
-  --sis-accent: var(--ob-accent);
-  --sis-card: var(--ob-card-bg);
-  --sis-border: var(--ob-input-border);
-  --sis-backdrop: rgba(0, 0, 0, 0.48);
-}
-
 html[data-scheme="dark"] .sis-root {
-  --sis-backdrop: rgba(0, 0, 0, 0.55);
+  --sis-backdrop: color-mix(in srgb, #000 55%, transparent);
 }
 
 .sis-backdrop {

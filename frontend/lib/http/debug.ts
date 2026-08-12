@@ -1,3 +1,4 @@
+/** FastAPI debug session/turn HTTP client (web debug UI only). */
 import type { TurnResult } from "@shared/turn";
 import { getApiBaseUrl } from "./api-base";
 

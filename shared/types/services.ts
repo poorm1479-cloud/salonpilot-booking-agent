@@ -22,10 +22,42 @@ export enum PriceUnit {
   consultation_required = "consultation_required",
 }
 
+export type ServiceTone =
+  | "accent"
+  | "ink"
+  | "coral"
+  | "teal"
+  | "amber"
+  | "sky"
+  | "rose"
+  | "violet"
+  | "mint"
+  | "plum"
+  | "slate"
+  | "berry";
+
+export const SERVICE_TONES: ServiceTone[] = [
+  "accent",
+  "ink",
+  "coral",
+  "teal",
+  "amber",
+  "sky",
+  "rose",
+  "violet",
+  "mint",
+  "plum",
+  "slate",
+  "berry",
+];
+
 export type ServiceCreate = {
   name: string;
   duration_minutes: number;
   category?: string;
+  tone?: ServiceTone | null;
+  image_url?: string | null;
+  image_urls?: string[] | null;
   /** @deprecated Prefer price_min / price_max. Dual-written for legacy RPC compat. */
   price?: number | null;
   price_min?: number | null;
@@ -44,6 +76,9 @@ export type ServiceOut = {
   name: string;
   duration_minutes: number;
   category: string;
+  tone: ServiceTone | null;
+  image_url: string | null;
+  image_urls: string[] | null;
   /** @deprecated Prefer price_min / price_max. */
   price: number | null;
   price_min: number | null;
@@ -71,6 +106,12 @@ export type BulkReplaceServicesResponse = {
   onboarding_completed_at: string | null;
 };
 
+export type ListTenantServicesResponse = {
+  tenant_id: string;
+  services: ServiceOut[];
+  amenities: string[];
+};
+
 /** More specific than Python dict[str, Any]; closed day is null. */
 export type BusinessHoursDay = { open: string; close: string } | null;
 
@@ -85,4 +126,9 @@ export type UpdateBusinessHoursResponse = {
   business_hours: BusinessHoursPayload;
   /** ISO-8601 datetime string from JSON serialization. */
   onboarding_completed_at: string | null;
+};
+
+export type GetBusinessHoursResponse = {
+  tenant_id: string;
+  business_hours: BusinessHoursPayload | null;
 };

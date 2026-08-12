@@ -1,6 +1,8 @@
+/** Direct Supabase access for dashboard bookings/calendar (RLS). Not an HTTP API. */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { SERVICE_TONES, type ServiceTone } from "@shared/services";
 
-export type BookingTone = "green" | "blue" | "orange" | "purple";
+export type BookingTone = ServiceTone;
 
 export type CalendarBookingStatus = "confirmed" | "held";
 
@@ -34,16 +36,74 @@ export type DayWindow = {
   closed: boolean;
 };
 
-const BOOKING_TONES: BookingTone[] = ["green", "blue", "orange", "purple"];
+export const BOOKING_TONES: BookingTone[] = [...SERVICE_TONES];
 const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 const DEFAULT_OPEN_MIN = 9 * 60;
 const DEFAULT_CLOSE_MIN = 17 * 60;
+
+/** Fixed day timeline canvas — 6:00 AM through 11:00 PM. */
+export const TIMELINE_CANVAS_START_MIN = 6 * 60;
+export const TIMELINE_CANVAS_END_MIN = 23 * 60 + 60;
+
+export function timelineCanvasBounds(): {
+  dayStartMin: number;
+  dayEndMin: number;
+} {
+  return {
+    dayStartMin: TIMELINE_CANVAS_START_MIN,
+    dayEndMin: TIMELINE_CANVAS_END_MIN,
+  };
+}
+
+/** Ranges outside operating hours within the timeline canvas. */
+export function closedBandsForDay(
+  canvasStartMin: number,
+  canvasEndMin: number,
+  window: DayWindow,
+): Array<{ startMin: number; endMin: number }> {
+  if (canvasEndMin <= canvasStartMin) {
+    return [];
+  }
+  if (window.closed) {
+    return [{ startMin: canvasStartMin, endMin: canvasEndMin }];
+  }
+  const bands: Array<{ startMin: number; endMin: number }> = [];
+  if (window.dayStartMin > canvasStartMin) {
+    bands.push({
+      startMin: canvasStartMin,
+      endMin: Math.min(window.dayStartMin, canvasEndMin),
+    });
+  }
+  if (window.dayEndMin < canvasEndMin) {
+    bands.push({
+      startMin: Math.max(window.dayEndMin, canvasStartMin),
+      endMin: canvasEndMin,
+    });
+  }
+  return bands.filter((band) => band.endMin > band.startMin);
+}
+
+export function isWithinOperatingHours(
+  window: DayWindow,
+  startMin: number,
+  durationMin = 5,
+): boolean {
+  if (window.closed) {
+    return false;
+  }
+  return (
+    startMin >= window.dayStartMin &&
+    startMin + durationMin <= window.dayEndMin
+  );
+}
 const FALLBACK_TIMEZONE = "America/New_York";
 
 type CustomerEmbed = { name: string | null };
 type ServiceEmbed = {
   name: string | null;
   duration_minutes: number | null;
+  category?: string | null;
+  tone?: string | null;
 };
 
 type BookingRow = {
@@ -71,6 +131,39 @@ function hashToneIndex(value: string, modulo: number): number {
   return hash % modulo;
 }
 
+function isBookingTone(value: string | null | undefined): value is BookingTone {
+  return (
+    typeof value === "string" &&
+    (SERVICE_TONES as readonly string[]).includes(value)
+  );
+}
+
+/** Stable category → color mapping (same category = same color). */
+export function bookingToneFromCategory(category: string): BookingTone {
+  const key = category.trim().toLowerCase() || "general";
+  return BOOKING_TONES[hashToneIndex(key, BOOKING_TONES.length)]!;
+}
+
+/** @deprecated Prefer bookingToneFromCategory for category-based coloring. */
+export function bookingToneFromService(serviceName: string): BookingTone {
+  const key = serviceName.trim().toLowerCase() || "service";
+  return BOOKING_TONES[hashToneIndex(key, BOOKING_TONES.length)]!;
+}
+
+export function resolveBookingTone(input: {
+  tone?: string | null;
+  category?: string | null;
+  serviceName?: string | null;
+}): BookingTone {
+  if (isBookingTone(input.tone)) {
+    return input.tone;
+  }
+  if (input.category?.trim()) {
+    return bookingToneFromCategory(input.category);
+  }
+  return bookingToneFromService(input.serviceName ?? "service");
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
@@ -90,6 +183,14 @@ export function monthBoundsUtc(viewMonth: Date): { fromIso: string; toIso: strin
   // Pad a couple days so timezone edges still land in the fetched window.
   const from = new Date(Date.UTC(year, month, -1, 0, 0, 0));
   const to = new Date(Date.UTC(year, month + 1, 2, 0, 0, 0));
+  return { fromIso: from.toISOString(), toIso: to.toISOString() };
+}
+
+/** UTC window for a local date key, padded ±1 day for timezone edges. */
+export function dayBoundsUtc(dateKey: string): { fromIso: string; toIso: string } {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const from = new Date(Date.UTC(year!, (month ?? 1) - 1, (day ?? 1) - 1, 0, 0, 0));
+  const to = new Date(Date.UTC(year!, (month ?? 1) - 1, (day ?? 1) + 2, 0, 0, 0));
   return { fromIso: from.toISOString(), toIso: to.toISOString() };
 }
 
@@ -316,7 +417,11 @@ function mapBooking(row: BookingRow, timeZone: string): CalendarBooking | null {
     startMin,
     endMin: startMin + durationMin,
     dateKey: start.dateKey,
-    tone: BOOKING_TONES[hashToneIndex(serviceName, BOOKING_TONES.length)]!,
+    tone: resolveBookingTone({
+      tone: service?.tone,
+      category: service?.category,
+      serviceName,
+    }),
     status: row.status,
   };
 }
@@ -325,9 +430,26 @@ export async function getTenantCalendarContext(
   supabase: SupabaseClient,
   tenantId: string,
 ): Promise<TenantCalendarContext> {
+  const boot = await getTenantDashboardBoot(supabase, tenantId);
+  return {
+    tenantId: boot.tenantId,
+    timezone: boot.timezone,
+    businessHours: boot.businessHours,
+  };
+}
+
+export type TenantDashboardBoot = TenantCalendarContext & {
+  studioName: string | null;
+};
+
+/** Single tenants row read for shell + calendar boot. */
+export async function getTenantDashboardBoot(
+  supabase: SupabaseClient,
+  tenantId: string,
+): Promise<TenantDashboardBoot> {
   const { data, error } = await supabase
     .from("tenants")
-    .select("id, timezone, business_hours")
+    .select("id, name, timezone, business_hours")
     .eq("id", tenantId)
     .maybeSingle();
 
@@ -340,12 +462,14 @@ export async function getTenantCalendarContext(
 
   const row = data as {
     id: string;
+    name: string | null;
     timezone: string | null;
     business_hours: Record<string, unknown> | null;
   };
 
   return {
     tenantId: row.id,
+    studioName: row.name?.trim() || null,
     timezone: row.timezone?.trim() || FALLBACK_TIMEZONE,
     businessHours:
       row.business_hours && typeof row.business_hours === "object"
@@ -371,7 +495,7 @@ export async function listBookingsInRange(
       end_time,
       status,
       customers ( name ),
-      services ( name, duration_minutes )
+      services ( name, duration_minutes, category, tone )
     `,
     )
     .eq("tenant_id", tenantId)
@@ -461,6 +585,15 @@ export function formatTimeRange(startMin: number, endMin: number): string {
     const m = min % 60;
     const h12 = h % 12 === 0 ? 12 : h % 12;
     return `${h12}:${String(m).padStart(2, "0")}`;
+  }
+  return `${part(startMin)}–${part(endMin)}`;
+}
+
+export function formatTimeRange24(startMin: number, endMin: number): string {
+  function part(min: number): string {
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
   }
   return `${part(startMin)}–${part(endMin)}`;
 }
@@ -561,7 +694,7 @@ export function localDateTimeToUtcIso(
   const minute = startMin % 60;
   // Treat the wall clock as UTC, then subtract the zone offset at that instant.
   let utcMs = Date.UTC(year!, month! - 1, day!, hour, minute, 0);
-  let offset = wallTimeOffsetMs(new Date(utcMs), timeZone);
+  const offset = wallTimeOffsetMs(new Date(utcMs), timeZone);
   utcMs -= offset;
   const offset2 = wallTimeOffsetMs(new Date(utcMs), timeZone);
   if (offset2 !== offset) {
@@ -876,7 +1009,7 @@ export async function createBooking(
       end_time,
       status,
       customers ( name ),
-      services ( name, duration_minutes )
+      services ( name, duration_minutes, category, tone )
     `,
     )
     .single();
@@ -943,7 +1076,7 @@ export async function updateBookingTime(
       end_time,
       status,
       customers ( name ),
-      services ( name, duration_minutes )
+      services ( name, duration_minutes, category, tone )
     `,
     )
     .single();
@@ -955,6 +1088,92 @@ export async function updateBookingTime(
   const mapped = mapBooking(data as BookingRow, timeZone);
   if (!mapped) {
     throw new BookingsApiError("Booking was updated but could not be displayed.");
+  }
+  return mapped;
+}
+
+/** Upcoming held bookings awaiting salon approval (auto-confirm off). */
+export async function listHeldBookings(
+  supabase: SupabaseClient,
+  tenantId: string,
+  timeZone: string,
+  fromIso: string,
+  limit = 40,
+): Promise<CalendarBooking[]> {
+  const { data, error } = await supabase
+    .from("bookings")
+    .select(
+      `
+      id,
+      customer_id,
+      start_time,
+      end_time,
+      status,
+      customers ( name ),
+      services ( name, duration_minutes, category, tone )
+    `,
+    )
+    .eq("tenant_id", tenantId)
+    .eq("status", "held")
+    .gte("start_time", fromIso)
+    .order("start_time", { ascending: true })
+    .limit(limit);
+
+  if (error) {
+    throw new BookingsApiError(error.message);
+  }
+
+  const bookings: CalendarBooking[] = [];
+  for (const row of (data as BookingRow[] | null) ?? []) {
+    const mapped = mapBooking(row, timeZone);
+    if (mapped) {
+      bookings.push(mapped);
+    }
+  }
+  return bookings;
+}
+
+/** Confirm a held booking (manual approval when auto-confirm is off). */
+export async function confirmHeldBooking(
+  supabase: SupabaseClient,
+  tenantId: string,
+  timeZone: string,
+  bookingId: string,
+): Promise<CalendarBooking> {
+  const id = bookingId.trim();
+  if (!id) {
+    throw new BookingsApiError("Missing booking.");
+  }
+
+  const { data, error } = await supabase
+    .from("bookings")
+    .update({ status: "confirmed" })
+    .eq("tenant_id", tenantId)
+    .eq("id", id)
+    .eq("status", "held")
+    .select(
+      `
+      id,
+      customer_id,
+      start_time,
+      end_time,
+      status,
+      customers ( name ),
+      services ( name, duration_minutes, category, tone )
+    `,
+    )
+    .maybeSingle();
+
+  if (error) {
+    throwBookingWriteError(error);
+  }
+  if (!data) {
+    throw new BookingsApiError("Pending booking not found or already resolved.");
+  }
+
+  const mapped = mapBooking(data as BookingRow, timeZone);
+  if (!mapped) {
+    throw new BookingsApiError("Booking was confirmed but could not be displayed.");
   }
   return mapped;
 }

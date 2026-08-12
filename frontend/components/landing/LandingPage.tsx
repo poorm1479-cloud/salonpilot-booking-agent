@@ -1,17 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { BrandLogoIcon } from "@/components/brand/BrandLogoIcon";
 import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { PRICING_PLANS } from "@/lib/pricing-plans";
-import {
-  APPEARANCE_CHANGE_EVENT,
-  getStoredColorMode,
-  resolveScheme,
-  type ResolvedScheme,
-} from "@/lib/theme";
 
 import "./landing.css";
 
@@ -20,6 +14,131 @@ function CheckIcon({ className }: { className?: string }) {
     <svg className={className ?? "lp-check"} viewBox="0 0 24 24" aria-hidden>
       <path d="M20 6L9 17l-5-5" />
     </svg>
+  );
+}
+
+function PricingPlans() {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  function scrollToIndex(index: number) {
+    const track = trackRef.current;
+    if (!track) return;
+    const card = track.querySelector<HTMLElement>(
+      `[data-pricing-index="${index}"]`,
+    );
+    if (!card) return;
+    track.scrollTo({
+      left: card.offsetLeft - track.offsetLeft,
+      behavior: "smooth",
+    });
+  }
+
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+
+    const cards = track.querySelectorAll<HTMLElement>("[data-pricing-index]");
+    if (cards.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const best = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+        if (!best) return;
+        const index = Number(
+          (best.target as HTMLElement).dataset.pricingIndex ?? "",
+        );
+        if (!Number.isNaN(index)) {
+          setActiveIndex(index);
+        }
+      },
+      { root: track, threshold: [0.45, 0.6, 0.75, 0.9] },
+    );
+
+    cards.forEach((card) => observer.observe(card));
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <>
+      <div ref={trackRef} className="lp-pricing-grid">
+        {PRICING_PLANS.map((plan, index) => (
+          <div
+            key={plan.id}
+            data-pricing-index={index}
+            className={
+              plan.featured ? "lp-pricing-card is-featured" : "lp-pricing-card"
+            }
+          >
+            {plan.badge ? (
+              <div
+                className={
+                  plan.badgeVariant === "premium"
+                    ? "lp-pricing-badge is-premium"
+                    : "lp-pricing-badge"
+                }
+              >
+                {plan.badge}
+              </div>
+            ) : null}
+            <div className="lp-pricing-tier-name">{plan.name}</div>
+            <div className="lp-pricing-tier-desc">{plan.description}</div>
+            <div className="lp-pricing-amount">
+              {plan.price}
+              <span>/month</span>
+            </div>
+            <div className="lp-pricing-sub">
+              Billed monthly · cancel anytime
+            </div>
+            <ul className="lp-pricing-features">
+              {plan.features.map((feature) => (
+                <li
+                  key={feature.label}
+                  className={feature.dim ? "is-dim" : undefined}
+                >
+                  <CheckIcon className="lp-check lp-check-sm" />
+                  {feature.label}
+                </li>
+              ))}
+            </ul>
+            <Link
+              className={
+                plan.featured
+                  ? "lp-btn lp-btn-primary lp-btn-lg lp-btn-block"
+                  : "lp-btn lp-btn-outline lp-btn-lg lp-btn-block"
+              }
+              href="/auth/signup"
+            >
+              Start free trial
+            </Link>
+          </div>
+        ))}
+      </div>
+
+      <div
+        className="lp-pricing-dots"
+        role="tablist"
+        aria-label="Pricing plans"
+      >
+        {PRICING_PLANS.map((plan, index) => (
+          <button
+            key={plan.id}
+            type="button"
+            role="tab"
+            aria-label={`Show ${plan.name} plan`}
+            aria-selected={activeIndex === index}
+            className={
+              activeIndex === index
+                ? "lp-pricing-dot is-active"
+                : "lp-pricing-dot"
+            }
+            onClick={() => scrollToIndex(index)}
+          />
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -81,7 +200,7 @@ const FEATURES = [
 
 const APPOINTMENTS = [
   {
-    bar: "var(--lp-accent)",
+    bar: "var(--brand-accent)",
     avatar: "#2AABEE",
     initials: "SJ",
     name: "Sarah Johnson",
@@ -89,7 +208,7 @@ const APPOINTMENTS = [
     time: "10:30 AM",
   },
   {
-    bar: "var(--lp-success)",
+    bar: "var(--brand-success)",
     avatar: "#34C759",
     initials: "MR",
     name: "Maria Rodriguez",
@@ -144,20 +263,211 @@ const CLIENTS = [
   },
 ] as const;
 
-export function LandingPage() {
-  const [scheme, setScheme] = useState<ResolvedScheme>("light");
+const MOCKUP_PAGES = [
+  {
+    id: "schedule",
+    label: "Schedule",
+    render: () => (
+      <div className="lp-mockup-body">
+        <div className="lp-mock-panel">
+          <div className="lp-mock-title">Today</div>
+          <div className="lp-mock-stat-row">
+            <div className="lp-mock-stat">
+              <b className="lp-mock-stat-accent">6</b>
+              <span>Appointments</span>
+            </div>
+            <div className="lp-mock-stat">
+              <b className="lp-mock-stat-success">4</b>
+              <span>Confirmed</span>
+            </div>
+          </div>
+          <div className="lp-mock-banner">
+            <div>
+              <div className="lp-mock-banner-sub">NEXT UP</div>
+              <div className="lp-mock-banner-name">Sarah Johnson</div>
+            </div>
+            <div className="lp-mock-banner-time">10:30</div>
+          </div>
+        </div>
+        <div className="lp-mock-panel">
+          <div className="lp-mock-title">Upcoming appointments</div>
+          <div className="lp-mock-appts">
+            {APPOINTMENTS.map((appt) => (
+              <div key={appt.initials} className="lp-mock-appt">
+                <div
+                  className="lp-mock-appt-bar"
+                  style={{ background: appt.bar }}
+                />
+                <div
+                  className="lp-mock-avatar"
+                  style={{ background: appt.avatar }}
+                >
+                  {appt.initials}
+                </div>
+                <div className="lp-mock-appt-info">
+                  <div className="lp-mock-appt-name">{appt.name}</div>
+                  <div className="lp-mock-appt-svc">{appt.service}</div>
+                </div>
+                <div className="lp-mock-appt-time">{appt.time}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: "clients",
+    label: "Clients",
+    render: () => (
+      <div className="lp-mockup-body is-single">
+        <div className="lp-mock-panel">
+          <div className="lp-mock-title">Clients</div>
+          <div className="lp-mock-appts">
+            {CLIENTS.map((client) => (
+              <div key={client.initials} className="lp-client-row">
+                <div
+                  className="lp-mock-avatar lp-mock-avatar-lg"
+                  style={{ background: client.avatar }}
+                >
+                  {client.initials}
+                </div>
+                <div style={{ flex: 1 }}>
+                  <div className="lp-client-name">{client.name}</div>
+                  <div className="lp-client-meta">{client.meta}</div>
+                </div>
+                <span
+                  className="lp-client-tag"
+                  style={{
+                    background: client.tagBg,
+                    color: client.tagColor,
+                  }}
+                >
+                  {client.tag}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    id: "assistant",
+    label: "AI Assistant",
+    render: () => (
+      <div className="lp-mockup-body is-single">
+        <div className="lp-mock-panel">
+          <div className="lp-mock-title">AI Assistant</div>
+          <div className="lp-chat-msg is-bot">
+            <div className="lp-chat-avatar is-bot" />
+            <div className="lp-chat-bubble">
+              Hi! I can check your schedule, summarize clients, or draft
+              messages. What do you need?
+            </div>
+          </div>
+          <div className="lp-chat-msg is-user">
+            <div className="lp-chat-avatar is-user" />
+            <div className="lp-chat-bubble">Who hasn&apos;t visited in a while?</div>
+          </div>
+          <div className="lp-chat-msg is-bot">
+            <div className="lp-chat-avatar is-bot" />
+            <div className="lp-chat-bubble">
+              2 clients are inactive 30+ days: Diana West, Olivia Park. Want a
+              win-back message drafted?
+            </div>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+] as const;
 
-  useEffect(() => {
-    const sync = () => {
-      setScheme(resolveScheme(getStoredColorMode()));
-    };
-    sync();
-    window.addEventListener(APPEARANCE_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(APPEARANCE_CHANGE_EVENT, sync);
-  }, []);
+function ChevronIcon({ direction }: { direction: "left" | "right" }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden>
+      {direction === "left" ? (
+        <path d="M15 6l-6 6 6 6" />
+      ) : (
+        <path d="M9 6l6 6-6 6" />
+      )}
+    </svg>
+  );
+}
+
+function HeroMockupCarousel() {
+  const [pageIndex, setPageIndex] = useState(0);
+  const pageCount = MOCKUP_PAGES.length;
+
+  function goTo(next: number) {
+    setPageIndex((next + pageCount) % pageCount);
+  }
 
   return (
-    <div className="lp-root" data-theme={scheme}>
+    <div className="lp-mockup-wrap">
+      <button
+        type="button"
+        className="lp-mockup-nav lp-mockup-nav-prev"
+        aria-label="Previous product preview"
+        onClick={() => goTo(pageIndex - 1)}
+      >
+        <ChevronIcon direction="left" />
+      </button>
+
+      <div className="lp-mockup-frame" aria-live="polite">
+        <div className="lp-mockup-topbar" aria-hidden>
+          <span />
+          <span />
+          <span />
+        </div>
+        <div className="lp-mockup-stage">
+          {MOCKUP_PAGES.map((page, index) => (
+            <div
+              key={page.id}
+              className={
+                index === pageIndex
+                  ? "lp-mockup-page is-active"
+                  : "lp-mockup-page"
+              }
+              aria-hidden={index !== pageIndex}
+            >
+              {page.render()}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        className="lp-mockup-nav lp-mockup-nav-next"
+        aria-label="Next product preview"
+        onClick={() => goTo(pageIndex + 1)}
+      >
+        <ChevronIcon direction="right" />
+      </button>
+
+      <div className="lp-mockup-dots" role="tablist" aria-label="Product previews">
+        {MOCKUP_PAGES.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-label={`Show ${item.label}`}
+            aria-selected={pageIndex === index}
+            className={
+              pageIndex === index ? "lp-mockup-dot is-active" : "lp-mockup-dot"
+            }
+            onClick={() => setPageIndex(index)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function LandingPage() {
+  return (
+    <div className="lp-root">
       <div className="lp-mesh" aria-hidden />
       <div className="lp-noise" aria-hidden />
 
@@ -208,88 +518,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      <div className="lp-mockup-wrap">
-        <div className="lp-mockup-frame">
-          <div className="lp-mockup-topbar" aria-hidden>
-            <span />
-            <span />
-            <span />
-          </div>
-          <div className="lp-mockup-body">
-            <div className="lp-mock-panel">
-              <div className="lp-mock-title">Today</div>
-              <div className="lp-mock-stat-row">
-                <div className="lp-mock-stat">
-                  <b className="lp-mock-stat-accent">6</b>
-                  <span>Appointments</span>
-                </div>
-                <div className="lp-mock-stat">
-                  <b className="lp-mock-stat-success">4</b>
-                  <span>Confirmed</span>
-                </div>
-              </div>
-              <div className="lp-mock-banner">
-                <div>
-                  <div className="lp-mock-banner-sub">NEXT UP</div>
-                  <div className="lp-mock-banner-name">Sarah Johnson</div>
-                </div>
-                <div className="lp-mock-banner-time">10:30</div>
-              </div>
-              <div className="lp-mock-calendar-grid" aria-hidden>
-                <div className="lp-mock-cal-cell">M</div>
-                <div className="lp-mock-cal-cell">T</div>
-                <div className="lp-mock-cal-cell is-active">W</div>
-                <div className="lp-mock-cal-cell">
-                  T
-                  <span
-                    className="lp-mock-cal-dot"
-                    style={{ background: "var(--lp-accent)" }}
-                  />
-                </div>
-                <div className="lp-mock-cal-cell">
-                  F
-                  <span
-                    className="lp-mock-cal-dot"
-                    style={{ background: "var(--lp-success)" }}
-                  />
-                </div>
-                <div className="lp-mock-cal-cell">
-                  S
-                  <span
-                    className="lp-mock-cal-dot"
-                    style={{ background: "#FF9F0A" }}
-                  />
-                </div>
-                <div className="lp-mock-cal-cell">S</div>
-              </div>
-            </div>
-            <div className="lp-mock-panel">
-              <div className="lp-mock-title">Upcoming appointments</div>
-              <div className="lp-mock-appts">
-                {APPOINTMENTS.map((appt) => (
-                  <div key={appt.initials} className="lp-mock-appt">
-                    <div
-                      className="lp-mock-appt-bar"
-                      style={{ background: appt.bar }}
-                    />
-                    <div
-                      className="lp-mock-avatar"
-                      style={{ background: appt.avatar }}
-                    >
-                      {appt.initials}
-                    </div>
-                    <div className="lp-mock-appt-info">
-                      <div className="lp-mock-appt-name">{appt.name}</div>
-                      <div className="lp-mock-appt-svc">{appt.service}</div>
-                    </div>
-                    <div className="lp-mock-appt-time">{appt.time}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <HeroMockupCarousel />
 
       <div className="lp-stats-bar">
         <div className="lp-stat-item">
@@ -461,60 +690,7 @@ export function LandingPage() {
             per-booking fees, no surprise upgrades.
           </p>
         </div>
-        <div className="lp-pricing-grid">
-          {PRICING_PLANS.map((plan) => (
-            <div
-              key={plan.id}
-              className={
-                plan.featured
-                  ? "lp-pricing-card is-featured"
-                  : "lp-pricing-card"
-              }
-            >
-              {plan.badge ? (
-                <div
-                  className={
-                    plan.badgeVariant === "premium"
-                      ? "lp-pricing-badge is-premium"
-                      : "lp-pricing-badge"
-                  }
-                >
-                  {plan.badge}
-                </div>
-              ) : null}
-              <div className="lp-pricing-tier-name">{plan.name}</div>
-              <div className="lp-pricing-tier-desc">{plan.description}</div>
-              <div className="lp-pricing-amount">
-                {plan.price}
-                <span>/month</span>
-              </div>
-              <div className="lp-pricing-sub">
-                Billed monthly · cancel anytime
-              </div>
-              <ul className="lp-pricing-features">
-                {plan.features.map((feature) => (
-                  <li
-                    key={feature.label}
-                    className={feature.dim ? "is-dim" : undefined}
-                  >
-                    <CheckIcon className="lp-check lp-check-sm" />
-                    {feature.label}
-                  </li>
-                ))}
-              </ul>
-              <Link
-                className={
-                  plan.featured
-                    ? "lp-btn lp-btn-primary lp-btn-lg lp-btn-block"
-                    : "lp-btn lp-btn-outline lp-btn-lg lp-btn-block"
-                }
-                href="/auth/signup"
-              >
-                Start free trial
-              </Link>
-            </div>
-          ))}
-        </div>
+        <PricingPlans />
       </section>
 
       <section className="lp-final-cta">

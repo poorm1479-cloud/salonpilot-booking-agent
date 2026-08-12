@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Cake, Camera, MessageSquare, Plus, Scissors, Search, X } from "lucide-react";
 
 import { ClientAddSheet } from "@/components/dashboard/clients/ClientAddSheet";
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
+import { ClientStatusPicker } from "@/components/dashboard/clients/ClientStatusPicker";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
 import { BookingFab } from "@/components/dashboard/today/BookingFab";
 import {
@@ -14,15 +14,19 @@ import {
   formatMoney,
   formatRelativeDayLabel,
   getClientDisplayTags,
+  getClientNameTags,
   isBirthdaySoon,
   listClients,
+  primaryClientTag,
+  tagsFromPrimaryStatus,
   updateClient,
+  isOptionalEmailValid,
   type ClientFormInput,
+  type ClientNameTag,
   type ClientTag,
   type SalonClient,
-} from "@/lib/clients-api";
-import { findExistingTenantId } from "@/lib/ensure-tenant";
-import { getSupabase } from "@/lib/supabase";
+} from "@/lib/supabase/clients";
+import { getSupabase } from "@/lib/supabase/client";
 
 type SortMode = "recent" | "name" | "visits" | "revenue";
 type FilterMode = "all" | "vip" | "new" | "inactive";
@@ -36,13 +40,10 @@ const SORT_META: Record<SortMode, { short: string; label: string }> = {
 
 const SORT_ORDER: SortMode[] = ["recent", "name", "visits", "revenue"];
 
-const EDIT_TAGS: ClientTag[] = ["vip", "new"];
-
-function tagLabel(tag: ClientTag | "inactive"): string {
+function tagLabel(tag: ClientTag | ClientNameTag | "inactive"): string {
   if (tag === "vip") return "VIP";
-  if (tag === "new") return "New";
-  if (tag === "regular") return "Regular";
-  return "Inactive";
+  if (tag === "new") return "NEW";
+  return "INACTIVE";
 }
 
 function ClientDetailSheet({
@@ -65,13 +66,14 @@ function ClientDetailSheet({
   error: string | null;
   onClose: () => void;
   onToggleEdit: () => void;
-  onSave: (input: ClientFormInput) => Promise<void>;
+  onSave: (input: ClientFormInput) => Promise<boolean>;
   onDelete: () => Promise<void>;
   onBook: () => void;
   onToast: (message: string) => void;
 }) {
   const titleId = useId();
-  const tags = getClientDisplayTags(client);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const nameTags = getClientNameTags(client);
   const birthdaySoon = isBirthdaySoon(client.birthday);
   const daysSince = daysSinceIso(client.lastVisitIso || client.createdAtIso);
 
@@ -79,20 +81,24 @@ function ClientDetailSheet({
   const [phone, setPhone] = useState(client.phone);
   const [email, setEmail] = useState(client.email);
   const [birthday, setBirthday] = useState(client.birthday);
-  const [editTags, setEditTags] = useState<ClientTag[]>(client.tags);
+  const [editStatus, setEditStatus] = useState<ClientTag | null>(
+    primaryClientTag(client.tags),
+  );
   const [preferences, setPreferences] = useState<string[]>(
     client.preferences.length ? client.preferences : [],
   );
   const [memo, setMemo] = useState(client.memo);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     setName(client.name);
     setPhone(client.phone);
     setEmail(client.email);
     setBirthday(client.birthday);
-    setEditTags(client.tags);
+    setEditStatus(primaryClientTag(client.tags));
     setPreferences(client.preferences.length ? [...client.preferences] : []);
     setMemo(client.memo);
+    setFormError(null);
   }, [client]);
 
   useEffect(() => {
@@ -105,26 +111,53 @@ function ClientDetailSheet({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, saving, deleting]);
 
-  function toggleTag(tag: ClientTag) {
-    setEditTags((prev) =>
-      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag],
-    );
+  function scrollSheetToTop() {
+    sheetRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function handleDone() {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     if (!editing) {
       onToggleEdit();
       return;
     }
-    await onSave({
-      name: name.trim(),
-      phone: phone.trim(),
-      email: email.trim(),
+
+    const trimmedName = name.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedEmail = email.trim();
+    const phoneDigits = trimmedPhone.replace(/\D/g, "").replace(/^1/, "");
+
+    if (!trimmedName) {
+      setFormError("Name is required.");
+      scrollSheetToTop();
+      return;
+    }
+    if (phoneDigits.length < 10) {
+      setFormError("Enter a valid phone number.");
+      scrollSheetToTop();
+      return;
+    }
+    if (!isOptionalEmailValid(trimmedEmail)) {
+      setFormError("Enter a valid email address.");
+      scrollSheetToTop();
+      return;
+    }
+
+    setFormError(null);
+    const saved = await onSave({
+      name: trimmedName,
+      phone: trimmedPhone,
+      email: trimmedEmail,
       birthday: birthday.trim(),
-      tags: editTags,
+      tags: tagsFromPrimaryStatus(editStatus),
       preferences: preferences.map((item) => item.trim()).filter(Boolean),
       memo: memo.trim(),
     });
+    if (!saved) {
+      scrollSheetToTop();
+    }
   }
 
   return (
@@ -137,23 +170,32 @@ function ClientDetailSheet({
         onClick={onClose}
       />
       <div
+        ref={sheetRef}
         className="sp-sheet sp-client-detail-sheet"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
       >
-        <button
-          type="button"
-          className="sp-client-edit-toggle"
-          disabled={saving || deleting}
-          onClick={() => {
-            void handleDone();
-          }}
-        >
-          {editing ? (saving ? "Saving…" : "Done") : "Edit"}
-        </button>
-
-        <div className="sp-sheet-handle" aria-hidden />
+        <div className="sp-client-detail-top">
+          <div className="sp-sheet-handle" aria-hidden />
+          <div className="sp-client-detail-toolbar">
+            <button
+              type="button"
+              className="sp-client-edit-toggle"
+              disabled={saving || deleting}
+              onClick={() => {
+                void handleDone();
+              }}
+            >
+              {editing ? (saving ? "Saving…" : "Done") : "Edit"}
+            </button>
+          </div>
+          {formError || error ? (
+            <p className="sp-field-error sp-client-detail-error">
+              {formError ?? error}
+            </p>
+          ) : null}
+        </div>
 
         <div className="sp-client-detail-profile">
           <div
@@ -169,21 +211,40 @@ function ClientDetailSheet({
                   id={titleId}
                   className="sp-client-edit-input sp-client-edit-name"
                   value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    if (formError) {
+                      setFormError(null);
+                    }
+                  }}
                   disabled={saving || deleting}
                 />
                 <input
                   className="sp-client-edit-input"
                   value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
+                  onChange={(event) => {
+                    setPhone(event.target.value);
+                    if (formError) {
+                      setFormError(null);
+                    }
+                  }}
                   placeholder="Phone"
                   disabled={saving || deleting}
                 />
                 <input
                   className="sp-client-edit-input"
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  inputMode="email"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="Email"
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    if (formError) {
+                      setFormError(null);
+                    }
+                  }}
+                  placeholder="email@example.com"
                   disabled={saving || deleting}
                 />
                 <input
@@ -193,39 +254,36 @@ function ClientDetailSheet({
                   onChange={(event) => setBirthday(event.target.value)}
                   disabled={saving || deleting}
                 />
-                <div className="sp-edit-tag-row">
-                  {EDIT_TAGS.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className={
-                        editTags.includes(tag)
-                          ? "sp-edit-tag-chip is-active"
-                          : "sp-edit-tag-chip"
-                      }
-                      disabled={saving || deleting}
-                      onClick={() => toggleTag(tag)}
-                    >
-                      {tagLabel(tag)}
-                    </button>
-                  ))}
-                </div>
+                <ClientStatusPicker
+                  value={editStatus}
+                  onChange={setEditStatus}
+                  disabled={saving || deleting}
+                  className="sp-edit-tag-row"
+                  label="Status"
+                />
               </>
             ) : (
               <>
                 <h2 id={titleId} className="sp-client-detail-name">
                   {client.name}
+                  {nameTags.length > 0 ? (
+                    <span className="sp-client-tags-inline">
+                      {nameTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className={`sp-client-tag sp-client-tag-${tag}`}
+                        >
+                          {tagLabel(tag)}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
                 </h2>
                 <p className="sp-client-detail-contact">
                   {[client.phone, client.email].filter(Boolean).join(" · ") ||
                     "No contact info"}
                 </p>
                 <div className="sp-client-tags-row">
-                  {tags.map((tag) => (
-                    <span key={tag} className={`sp-client-tag sp-client-tag-${tag}`}>
-                      {tagLabel(tag)}
-                    </span>
-                  ))}
                   {birthdaySoon ? (
                     <span className="sp-client-tag sp-client-tag-bday">
                       <Cake size={11} strokeWidth={2.25} aria-hidden />
@@ -363,8 +421,6 @@ function ClientDetailSheet({
             </div>
           )}
 
-          {error ? <p className="sp-field-error">{error}</p> : null}
-
           {editing ? (
             <button
               type="button"
@@ -398,7 +454,7 @@ function ClientDetailSheet({
 }
 
 export function ClientsScreen() {
-  const { session } = useDashboard();
+  const { tenantId: bootTenantId } = useDashboard();
   const supabase = getSupabase();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterMode>("all");
@@ -406,7 +462,7 @@ export function ClientsScreen() {
   const [selected, setSelected] = useState<SalonClient | null>(null);
   const [editing, setEditing] = useState(false);
   const [clients, setClients] = useState<SalonClient[]>([]);
-  const [tenantId, setTenantId] = useState<string | null>(null);
+  const [tenantId, setTenantId] = useState<string | null>(bootTenantId);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -445,10 +501,7 @@ export function ClientsScreen() {
 
     void (async () => {
       try {
-        const nextTenantId = await findExistingTenantId(
-          supabase,
-          session.user.id,
-        );
+        const nextTenantId = bootTenantId;
         if (!nextTenantId) {
           if (!cancelled) {
             setTenantId(null);
@@ -477,7 +530,7 @@ export function ClientsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [session.user.id, supabase]);
+  }, [bootTenantId, supabase]);
 
   const filterCounts = useMemo(() => {
     const counts = { all: clients.length, vip: 0, new: 0, inactive: 0 };
@@ -543,8 +596,7 @@ export function ClientsScreen() {
     if (!supabase) {
       return null;
     }
-    const resolved =
-      tenantId ?? (await findExistingTenantId(supabase, session.user.id));
+    const resolved = tenantId ?? bootTenantId;
     if (resolved && resolved !== tenantId) {
       setTenantId(resolved);
     }
@@ -577,10 +629,10 @@ export function ClientsScreen() {
     }
   }
 
-  async function handleUpdate(input: ClientFormInput) {
+  async function handleUpdate(input: ClientFormInput): Promise<boolean> {
     if (!supabase || !selected) {
       setDetailError("No client selected.");
-      return;
+      return false;
     }
     setSaving(true);
     setDetailError(null);
@@ -588,7 +640,7 @@ export function ClientsScreen() {
       const resolvedTenantId = await resolveTenantId();
       if (!resolvedTenantId) {
         setDetailError("No salon found for this account.");
-        return;
+        return false;
       }
       const updated = await updateClient(
         supabase,
@@ -599,10 +651,12 @@ export function ClientsScreen() {
       upsertClient(updated);
       setEditing(false);
       flash("Client updated");
+      return true;
     } catch (err) {
       setDetailError(
         err instanceof Error ? err.message : "Failed to update client",
       );
+      return false;
     } finally {
       setSaving(false);
     }
@@ -640,18 +694,6 @@ export function ClientsScreen() {
   return (
     <div className="sp-screen sp-screen-clients">
       <div className="sp-clients-sticky">
-        <header className="sp-page-header sp-clients-header">
-          <h1>
-            Clients{" "}
-            <span className="sp-client-count">
-              ({loading ? "…" : rows.length})
-            </span>
-          </h1>
-          <div className="sp-page-header-actions">
-            <ColorModeToggle />
-          </div>
-        </header>
-
         <label className="sp-search">
           <Search size={16} strokeWidth={2} aria-hidden />
           <span className="sr-only">Search clients</span>
@@ -719,7 +761,7 @@ export function ClientsScreen() {
         ) : (
           <ul className="sp-client-card-list">
             {rows.map((client) => {
-              const tags = getClientDisplayTags(client);
+              const nameTags = getClientNameTags(client);
               const relative = formatRelativeDayLabel(
                 client.lastVisitIso || client.createdAtIso,
               );
@@ -731,7 +773,7 @@ export function ClientsScreen() {
                     type="button"
                     className={[
                       "sp-client-card",
-                      tags.includes("inactive") ? "is-inactive" : "",
+                      nameTags.includes("inactive") ? "is-inactive" : "",
                       birthdaySoon ? "is-birthday" : "",
                     ]
                       .filter(Boolean)
@@ -756,16 +798,18 @@ export function ClientsScreen() {
                     <span className="sp-client-card-body">
                       <span className="sp-client-card-name">
                         <strong>{client.name}</strong>
-                        <span className="sp-client-tags-inline">
-                          {tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className={`sp-client-tag sp-client-tag-${tag}`}
-                            >
-                              {tagLabel(tag)}
-                            </span>
-                          ))}
-                        </span>
+                        {nameTags.length > 0 ? (
+                          <span className="sp-client-tags-inline">
+                            {nameTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className={`sp-client-tag sp-client-tag-${tag}`}
+                              >
+                                {tagLabel(tag)}
+                              </span>
+                            ))}
+                          </span>
+                        ) : null}
                       </span>
                       <span className="sp-client-card-sub">
                         {client.visits > 0

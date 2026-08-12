@@ -4,8 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { LandingPage } from "@/components/landing/LandingPage";
-import { fetchMyProfile } from "@/lib/profile-api";
-import { getSupabase } from "@/lib/supabase";
+import { fetchMyProfile } from "@/lib/supabase/profile";
+import { getSupabase } from "@/lib/supabase/client";
 
 export default function HomePage() {
   const router = useRouter();
@@ -56,8 +56,6 @@ export default function HomePage() {
           placeItems: "center",
           background: "#08090A",
           color: "#8A8F98",
-          fontFamily:
-            "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
           fontSize: 14,
         }}
       >

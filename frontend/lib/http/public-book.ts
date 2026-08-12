@@ -1,3 +1,6 @@
+/** FastAPI public booking page / slots / chat (unauthenticated). */
+import { cache } from "react";
+
 import { getApiBaseUrl } from "./api-base";
 
 const API_BASE = getApiBaseUrl();
@@ -10,6 +13,8 @@ export type PublicService = {
   price_max: number | null;
   price_unit: string | null;
   category?: string;
+  tone?: string | null;
+  image_url?: string | null;
   requires_consultation: boolean;
 };
 
@@ -21,6 +26,7 @@ export type PublicBookPage = {
   business_hours: Record<string, unknown> | null;
   amenities: string[];
   services: PublicService[];
+  ai_assistant_enabled: boolean;
 };
 
 export type PublicSlot = {
@@ -28,6 +34,7 @@ export type PublicSlot = {
   time: string;
   staff_id: string;
   staff_name: string;
+  available: boolean;
 };
 
 export type PublicCreateBookingInput = {
@@ -37,6 +44,7 @@ export type PublicCreateBookingInput = {
   customer_name: string;
   customer_phone: string;
   staff_id?: string | null;
+  customer_email?: string | null;
   notes?: string | null;
 };
 
@@ -103,7 +111,7 @@ async function parseErrorResponse(response: Response): Promise<string> {
   return message;
 }
 
-export async function fetchPublicBookPage(
+export const fetchPublicBookPage = cache(async function fetchPublicBookPage(
   slug: string,
   signal?: AbortSignal,
 ): Promise<PublicBookPage> {
@@ -127,7 +135,7 @@ export async function fetchPublicBookPage(
   }
 
   return (await response.json()) as PublicBookPage;
-}
+});
 
 export async function fetchPublicSlots(
   slug: string,
@@ -159,7 +167,10 @@ export async function fetchPublicSlots(
   }
 
   const payload = (await response.json()) as { slots: PublicSlot[] };
-  return payload.slots;
+  return payload.slots.map((slot) => ({
+    ...slot,
+    available: slot.available !== false,
+  }));
 }
 
 export async function createPublicBooking(

@@ -12,7 +12,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { MonthCalendar } from "@/components/dashboard/today/MonthCalendar";
-import { dateFromDateKey, dateKeyFromLocalDate } from "@/lib/bookings-api";
+import { dateFromDateKey, dateKeyFromLocalDate } from "@/lib/supabase/bookings";
 
 type SheetDatePickerProps = {
   label: string;

@@ -1,43 +1,36 @@
 "use client";
 
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
-import { CalendarMonthNav } from "@/components/dashboard/today/CalendarMonthNav";
+import type { ReactNode } from "react";
 
 type DateHeaderProps = {
-  isToday: boolean;
-  onJumpToday: () => void;
   monthLabel: string;
-  onPrevMonth: () => void;
-  onNextMonth: () => void;
+  viewToggle: ReactNode;
+  onToday?: () => void;
+  isToday?: boolean;
 };
 
 export function DateHeader({
-  isToday,
-  onJumpToday,
   monthLabel,
-  onPrevMonth,
-  onNextMonth,
+  viewToggle,
+  onToday,
+  isToday = false,
 }: DateHeaderProps) {
   return (
-    <header className="sp-today-header">
-      <div className="sp-today-header-lead">
-        <h1 className="sp-today-title">Calendar</h1>
-        <CalendarMonthNav
-          label={monthLabel}
-          onPrev={onPrevMonth}
-          onNext={onNextMonth}
-        />
-      </div>
+    <header className="sp-cal-header">
+      <p className="sp-cal-month-label">{monthLabel}</p>
       <div className="sp-today-header-actions">
-        <ColorModeToggle />
-        <button
-          type="button"
-          className={isToday ? "sp-today-jump is-current" : "sp-today-jump"}
-          disabled={isToday}
-          onClick={onJumpToday}
-        >
-          Today
-        </button>
+        {onToday ? (
+          <button
+            type="button"
+            className={`sp-today-jump${isToday ? " is-current" : ""}`}
+            disabled={isToday}
+            aria-current={isToday ? "date" : undefined}
+            onClick={onToday}
+          >
+            Today
+          </button>
+        ) : null}
+        {viewToggle}
       </div>
     </header>
   );

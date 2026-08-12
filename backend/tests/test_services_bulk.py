@@ -28,6 +28,7 @@ class _FakeTenantRepository:
         self.services: dict[str, list[dict]] = {"tenant-1": []}
         self.amenities: dict[str, list[str]] = {"tenant-1": []}
         self.business_hours: dict[str, dict] = {}
+        self.known_tenants: set[str] = {"tenant-1"}
         self.replace_calls: list[dict] = []
         self.hours_calls: list[dict] = []
 
@@ -37,11 +38,33 @@ class _FakeTenantRepository:
     def is_onboarding_complete(self, tenant_id: str) -> bool:
         return tenant_id in self.onboarding_complete
 
+    def get_tenant_provisioning_state(self, tenant_id: str):
+        if tenant_id not in self.known_tenants:
+            return None
+        from app.db.tenant_repository import TenantProvisioningState
+
+        return TenantProvisioningState(
+            tenant_id=tenant_id,
+            name="Test Salon",
+            address=None,
+            timezone="America/Los_Angeles",
+            twilio_phone_number=None,
+            transfer_phone_number=None,
+            google_place_id=None,
+        )
+
     def list_services(self, tenant_id: str) -> list[dict]:
         return list(self.services.get(tenant_id, []))
 
     def get_amenities(self, tenant_id: str) -> list[str]:
         return list(self.amenities.get(tenant_id, []))
+
+    def get_business_hours(self, tenant_id: str) -> dict | None:
+        from app.db.tenant_repository import TenantNotFoundError
+
+        if tenant_id not in self.known_tenants:
+            raise TenantNotFoundError(f"Tenant not found: {tenant_id}")
+        return self.business_hours.get(tenant_id)
 
     def replace_services_bulk(
         self,
@@ -72,6 +95,9 @@ class _FakeTenantRepository:
                     "price_max": item.get("price_max"),
                     "price_unit": item.get("price_unit"),
                     "category": item.get("category", "General"),
+                    "tone": item.get("tone"),
+                    "image_url": item.get("image_url"),
+                    "image_urls": item.get("image_urls"),
                     "service_type": item.get("service_type", "core"),
                     "requires_consultation": item.get("requires_consultation", False),
                     "included_items": item.get("included_items"),
@@ -313,6 +339,108 @@ def test_business_hours_invalidate_catalog_and_onboarding_caches(
     assert response.status_code == 200
     assert catalog_calls == ["tenant-1"]
     assert onboarding_calls == ["tenant-1"]
+
+
+def test_get_business_hours_success(fake_repo: _FakeTenantRepository) -> None:
+    fake_repo.business_hours["tenant-1"] = {
+        "mon": {"open": "09:00", "close": "17:00"}
+    }
+    response = client.get(
+        "/tenants/tenant-1/business-hours",
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tenant_id"] == "tenant-1"
+    assert body["business_hours"] == {
+        "mon": {"open": "09:00", "close": "17:00"}
+    }
+
+
+def test_get_business_hours_null_when_unset(
+    fake_repo: _FakeTenantRepository,
+) -> None:
+    response = client.get(
+        "/tenants/tenant-1/business-hours",
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 200
+    assert response.json()["business_hours"] is None
+
+
+def test_get_business_hours_forbidden_for_non_member(
+    fake_repo: _FakeTenantRepository,
+) -> None:
+    response = client.get(
+        "/tenants/other-tenant/business-hours",
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 403
+
+
+def test_get_business_hours_not_found(fake_repo: _FakeTenantRepository) -> None:
+    fake_repo.members.add(("user-abc", "ghost-tenant"))
+    response = client.get(
+        "/tenants/ghost-tenant/business-hours",
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 404
+
+
+def test_list_tenant_services_success(fake_repo: _FakeTenantRepository) -> None:
+    service_id = str(uuid4())
+    fake_repo.services["tenant-1"] = [
+        {
+            "id": service_id,
+            "tenant_id": "tenant-1",
+            "name": "Cut",
+            "duration_minutes": 45,
+            "category": "Hair",
+            "price": None,
+            "price_min": 40,
+            "price_max": None,
+            "price_unit": "fixed",
+            "service_type": "core",
+            "requires_consultation": False,
+            "included_items": None,
+            "source": "manual",
+            "is_active": True,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ]
+    fake_repo.amenities["tenant-1"] = ["Wifi", "Parking"]
+
+    response = client.get(
+        "/tenants/tenant-1/services",
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tenant_id"] == "tenant-1"
+    assert body["amenities"] == ["Wifi", "Parking"]
+    assert [item["name"] for item in body["services"]] == ["Cut"]
+    assert body["services"][0]["id"] == service_id
+
+
+def test_list_tenant_services_forbidden_for_non_member(
+    fake_repo: _FakeTenantRepository,
+) -> None:
+    response = client.get(
+        "/tenants/other-tenant/services",
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 403
+
+
+def test_list_tenant_services_not_found(
+    fake_repo: _FakeTenantRepository,
+) -> None:
+    fake_repo.members.add(("user-abc", "ghost-tenant"))
+    response = client.get(
+        "/tenants/ghost-tenant/services",
+        headers=_auth_headers(),
+    )
+    assert response.status_code == 404
 
 
 def test_bulk_forbidden_for_non_member(fake_repo: _FakeTenantRepository) -> None:

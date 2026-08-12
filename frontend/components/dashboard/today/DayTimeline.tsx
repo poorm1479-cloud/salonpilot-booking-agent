@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 
-import type { CalendarBooking } from "@/lib/bookings-api";
-import { formatClock, hourLabel } from "@/lib/bookings-api";
+import type { CalendarBooking } from "@/lib/supabase/bookings";
+import { formatClock, hourLabel } from "@/lib/supabase/bookings";
 import { TimelineBookingBlock } from "@/components/dashboard/today/TimelineBookingBlock";
 
 /** Pixels per minute — 80px per hour (matches calendar mock). */

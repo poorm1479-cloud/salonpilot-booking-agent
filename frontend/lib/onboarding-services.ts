@@ -1,11 +1,14 @@
 import type { ServiceCatalogItem } from "@shared/onboarding";
 import { PriceUnit, ServiceSource, ServiceType } from "@shared/services";
-import type { ServiceCreate, ServiceOut } from "@shared/services";
+import type { ServiceCreate, ServiceOut, ServiceTone } from "@shared/services";
+import { bookingToneFromCategory } from "@/lib/supabase/bookings";
 
 export type EditableService = {
   key: string;
   name: string;
   category: string;
+  tone: ServiceTone | null;
+  image_urls: string[];
   price_min: string;
   price_max: string;
   duration_min: string;
@@ -16,6 +19,17 @@ export type EditableService = {
   isNew: boolean;
 };
 
+export function normalizeServiceImageUrls(row: {
+  image_urls?: string[] | null;
+  image_url?: string | null;
+}): string[] {
+  if (row.image_urls?.length) {
+    return row.image_urls.filter((url) => url.trim());
+  }
+  const single = row.image_url?.trim();
+  return single ? [single] : [];
+}
+
 export function newServiceKey(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -25,6 +39,8 @@ export function emptyService(): EditableService {
     key: newServiceKey(),
     name: "",
     category: "General",
+    tone: null,
+    image_urls: [],
     price_min: "",
     price_max: "",
     duration_min: "60",
@@ -43,6 +59,8 @@ export function catalogToEditable(
     key: newServiceKey(),
     name: item.name,
     category: item.category || "General",
+    tone: null,
+    image_urls: [],
     price_min: item.price_min != null ? String(item.price_min) : "",
     price_max: item.price_max != null ? String(item.price_max) : "",
     duration_min:
@@ -60,6 +78,9 @@ export type SettingsServiceRow = Pick<
   | "id"
   | "name"
   | "category"
+  | "tone"
+  | "image_url"
+  | "image_urls"
   | "duration_minutes"
   | "price"
   | "price_min"
@@ -84,6 +105,8 @@ export function serviceRowsToEditable(
       key: item.id,
       name: item.name,
       category: item.category || "General",
+      tone: item.tone ?? null,
+      image_urls: normalizeServiceImageUrls(item),
       price_min: priceMin != null ? String(priceMin) : "",
       price_max: item.price_max != null ? String(item.price_max) : "",
       duration_min:
@@ -174,10 +197,15 @@ export function toServiceCreate(row: EditableService): ServiceCreate {
   const duration = Number(row.duration_min);
   const priceMin = parseOptionalNumber(row.price_min);
   const priceMax = parseOptionalNumber(row.price_max);
+  const category = row.category.trim() || "General";
+  const imageUrls = row.image_urls.map((url) => url.trim()).filter(Boolean);
   return {
     name: row.name.trim() || "Untitled",
     duration_minutes: Number.isFinite(duration) && duration > 0 ? duration : 60,
-    category: row.category.trim() || "General",
+    category,
+    tone: row.tone ?? bookingToneFromCategory(category),
+    image_urls: imageUrls.length > 0 ? imageUrls : null,
+    image_url: imageUrls[0] ?? null,
     price: priceMin,
     price_min: priceMin,
     price_max: priceMax,

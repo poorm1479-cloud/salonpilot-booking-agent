@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
-import type { BookingTone } from "@/lib/bookings-api";
+import type { BookingTone } from "@/lib/supabase/bookings";
 
 export type DayBookingMeta = {
   count: number;
@@ -23,14 +23,10 @@ function dotsForMeta(meta: DayBookingMeta | undefined): BookingTone[] {
   if (!meta || meta.count <= 0) {
     return [];
   }
-  if (meta.count <= 2) {
-    return ["green"];
-  }
-  // 3+: show green + orange (legend). Prefer real tones when available.
-  if (meta.tones.length >= 2) {
+  if (meta.tones.length > 0) {
     return meta.tones.slice(0, 3);
   }
-  return ["green", "orange"];
+  return ["accent"];
 }
 
 export function MonthCalendar({
@@ -130,12 +126,12 @@ export function MonthCalendar({
 
       <div className="sp-month-cal-legend" aria-label="Booking legend">
         <span className="sp-month-cal-legend-item">
-          <i className="sp-month-cal-dot is-green" />
+          <i className="sp-month-cal-dot is-accent" />
           1–2 bookings
         </span>
         <span className="sp-month-cal-legend-item">
-          <i className="sp-month-cal-dot is-green" />
-          <i className="sp-month-cal-dot is-orange" />
+          <i className="sp-month-cal-dot is-accent" />
+          <i className="sp-month-cal-dot is-ink" />
           3+ bookings
         </span>
       </div>

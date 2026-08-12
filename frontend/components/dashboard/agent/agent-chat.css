@@ -1,27 +1,5 @@
 /* Dashboard AI Assistant (mock) */
 
-.sp-agent-fab {
-  position: fixed;
-  right: max(16px, calc(50% - 240px + 16px));
-  bottom: calc(var(--sp-nav-h) + 84px + env(safe-area-inset-bottom));
-  width: 56px;
-  height: 56px;
-  border: none;
-  border-radius: 999px;
-  background: var(--sp-accent);
-  color: var(--sp-on-accent);
-  display: grid;
-  place-items: center;
-  box-shadow: 0 12px 28px color-mix(in srgb, var(--sp-accent) 38%, transparent);
-  cursor: pointer;
-  z-index: 30;
-  transition: transform 0.2s ease;
-}
-
-.sp-agent-fab:hover {
-  transform: scale(1.06);
-}
-
 .sp-agent-overlay {
   position: fixed;
   inset: 0;
@@ -325,11 +303,6 @@
 }
 
 @media (min-width: 900px) {
-  .sp-agent-fab {
-    right: 32px;
-    bottom: 100px;
-  }
-
   .sp-agent-overlay {
     align-items: flex-end;
     justify-content: flex-end;
@@ -348,15 +321,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sp-agent-fab,
   .sp-agent-overlay,
   .sp-agent-sheet,
   .sp-agent-typing span {
     animation: none;
     transition: none;
-  }
-
-  .sp-agent-fab:hover {
-    transform: none;
   }
 }

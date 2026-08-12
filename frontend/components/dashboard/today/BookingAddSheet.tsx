@@ -10,8 +10,8 @@ import {
   minutesToTimeInputValue,
   parseTimeInputToMin,
   type CalendarService,
-} from "@/lib/bookings-api";
-import type { ClientOption } from "@/lib/clients-api";
+} from "@/lib/supabase/bookings";
+import type { ClientOption } from "@/lib/supabase/clients";
 
 export type BookingCustomerMode = "existing" | "new";
 

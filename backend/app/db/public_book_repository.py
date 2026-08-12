@@ -62,6 +62,7 @@ class PublicBookRepository:
         customer_name: str,
         customer_phone: str,
         staff_id: str | None = None,
+        customer_email: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "p_slug": slug,
@@ -73,6 +74,8 @@ class PublicBookRepository:
         }
         if staff_id:
             payload["p_staff_id"] = staff_id
+        if customer_email:
+            payload["p_customer_email"] = customer_email
         return self._rpc("create_public_booking", payload)
 
     def _rpc(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:

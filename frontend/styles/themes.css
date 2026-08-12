@@ -258,37 +258,38 @@
   color-scheme: dark;
 }
 
-/* —— Signal Blue (calendar / product default) —— */
+/* —— Warm Terracotta (calendar / product default) —— */
 :root,
 :root[data-theme="signal-blue"],
 :root[data-theme="signal-blue"][data-scheme="light"],
 :root[data-theme="premium-navy"],
 :root[data-theme="premium-navy"][data-scheme="light"] {
-  --brand-bg: #f4f6f8;
-  --brand-surface: #ffffff;
-  --brand-text: #1b2836;
-  --brand-muted: #6b7b8a;
-  --brand-primary: #1b2836;
-  --brand-accent: #2aabee;
-  --brand-success: #34c759;
-  --brand-border: #e0e6ec;
-  --brand-on-primary: #ffffff;
-  --brand-on-accent: #ffffff;
-  --brand-accent-soft: #e8f6fd;
-  --brand-accent-200: #cfeaf9;
-  --brand-accent-300: #9fd4f3;
-  --brand-accent-400: #6fc0ee;
-  --brand-accent-700: #1a8ec7;
-  --brand-accent-800: #1473a3;
-  --brand-accent-900: #0f577c;
-  --brand-success-soft: #eaf9ee;
-  --brand-success-text: #0f6a2c;
-  --brand-success-border: #b7ebc5;
-  --brand-danger: #ff3b30;
+  --brand-bg: #faf6f1;
+  --brand-surface: #faf6f1;
+  --brand-elevated: #fffaf5;
+  --brand-text: #3d2b1f;
+  --brand-muted: #a8917d;
+  --brand-primary: #c97b5a;
+  --brand-accent: #c97b5a;
+  --brand-success: #8fa377;
+  --brand-border: #e8dcd0;
+  --brand-on-primary: #fff7f1;
+  --brand-on-accent: #fff7f1;
+  --brand-accent-soft: #f0e4d8;
+  --brand-accent-200: #e8d4c8;
+  --brand-accent-300: #d9bfae;
+  --brand-accent-400: #cc9a7a;
+  --brand-accent-700: #8a4b2e;
+  --brand-accent-800: #6d3a22;
+  --brand-accent-900: #5a3a28;
+  --brand-success-soft: #edf1e4;
+  --brand-success-text: #4c5c3a;
+  --brand-success-border: #c5d4b8;
+  --brand-danger: #c75050;
   --brand-focus-ring: color-mix(in srgb, var(--brand-accent) 22%, transparent);
-  --brand-shadow: 0 18px 50px color-mix(in srgb, var(--brand-primary) 10%, transparent);
-  --brand-faint: #8b9baa;
-  --brand-accent-border: color-mix(in srgb, var(--brand-accent) 40%, white);
+  --brand-shadow: 0 18px 50px color-mix(in srgb, var(--brand-text) 8%, transparent);
+  --brand-faint: #c9bba8;
+  --brand-accent-border: color-mix(in srgb, var(--brand-accent) 45%, white);
   --brand-accent-dark: var(--brand-accent-700);
   --brand-green-dark: color-mix(in srgb, var(--brand-success) 78%, black);
   color-scheme: light;
@@ -296,30 +297,31 @@
 
 :root[data-theme="signal-blue"][data-scheme="dark"],
 :root[data-theme="premium-navy"][data-scheme="dark"] {
-  --brand-bg: #0e1621;
-  --brand-surface: #1b2836;
-  --brand-text: #ffffff;
-  --brand-muted: #8b9baa;
-  --brand-primary: #1b2836;
-  --brand-accent: #2aabee;
-  --brand-success: #34c759;
-  --brand-border: #2a3544;
-  --brand-on-primary: #ffffff;
-  --brand-on-accent: #ffffff;
-  --brand-accent-soft: #173247;
-  --brand-accent-200: #1d3f58;
-  --brand-accent-300: #245c82;
-  --brand-accent-400: #2789c4;
-  --brand-accent-700: #5bc0f2;
-  --brand-accent-800: #84d1f6;
-  --brand-accent-900: #b6e4fa;
-  --brand-success-soft: #143325;
-  --brand-success-text: #8ee2a6;
-  --brand-success-border: #255c3a;
-  --brand-danger: #ff3b30;
+  --brand-bg: #1a1410;
+  --brand-surface: #1a1410;
+  --brand-elevated: #241c18;
+  --brand-text: #f7f0ea;
+  --brand-muted: #c4b0a0;
+  --brand-primary: #c97b5a;
+  --brand-accent: #d9906f;
+  --brand-success: #8fa377;
+  --brand-border: #3d322c;
+  --brand-on-primary: #fff7f1;
+  --brand-on-accent: #1a1410;
+  --brand-accent-soft: #2e221c;
+  --brand-accent-200: #3d2e26;
+  --brand-accent-300: #5c4538;
+  --brand-accent-400: #8a6048;
+  --brand-accent-700: #e8b89a;
+  --brand-accent-800: #f0cdb8;
+  --brand-accent-900: #f8e4d8;
+  --brand-success-soft: #1e2a1a;
+  --brand-success-text: #b8d4a8;
+  --brand-success-border: #3a5032;
+  --brand-danger: #e88888;
   --brand-focus-ring: color-mix(in srgb, var(--brand-accent) 30%, transparent);
   --brand-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-  --brand-faint: #8b9baa;
+  --brand-faint: #9a8878;
   --brand-accent-border: color-mix(in srgb, var(--brand-accent) 35%, black);
   --brand-accent-dark: var(--brand-accent-700);
   --brand-green-dark: color-mix(in srgb, var(--brand-success) 70%, white);

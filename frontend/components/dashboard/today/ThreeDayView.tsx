@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -10,18 +12,21 @@ import {
   type TransitionEvent,
 } from "react";
 
-import type { CalendarBooking } from "@/lib/bookings-api";
+import type { CalendarBooking, DayWindow } from "@/lib/supabase/bookings";
 import {
+  closedBandsForDay,
   dateKeyFromLocalDate,
   formatClock,
+  formatTimeRange24,
   hourLabel,
-} from "@/lib/bookings-api";
+  isWithinOperatingHours,
+} from "@/lib/supabase/bookings";
 
-/** ~70px per hour — denser than the day timeline. */
-export const THREE_PX_PER_MIN = 70 / 60;
+/** ~56px per hour — compact 3-day timeline density. */
+export const THREE_PX_PER_MIN = 56 / 60;
 /** ~80px per hour — day timeline density. */
 export const DAY_PX_PER_MIN = 80 / 60;
-const MIN_BLOCK_PX_THREE = 22;
+const MIN_BLOCK_PX_THREE = 18;
 const MIN_BLOCK_PX_DAY = 28;
 const SLIDE_MS = 280;
 const SWIPE_LOCK_PX = 10;
@@ -37,6 +42,39 @@ const SLOT_LONG_PRESS_MOVE_PX = 12;
 const EDGE_ZONE_PX = 48;
 const EDGE_HOLD_MS = 520;
 const EDGE_REPEAT_MS = 400;
+const TIMELINE_ZOOM_MIN = 0.55;
+const TIMELINE_ZOOM_MAX = 2;
+const TIMELINE_ZOOM_STEP = 0.1;
+const TIMELINE_ZOOM_STORAGE_KEY = "salonpilot-timeline-zoom";
+
+function clampZoom(value: number) {
+  return Math.min(TIMELINE_ZOOM_MAX, Math.max(TIMELINE_ZOOM_MIN, value));
+}
+
+function readStoredZoom(variant: TimelineViewVariant): number {
+  if (typeof window === "undefined") {
+    return 1;
+  }
+  try {
+    const raw = sessionStorage.getItem(
+      `${TIMELINE_ZOOM_STORAGE_KEY}-${variant}`,
+    );
+    const parsed = raw ? Number.parseFloat(raw) : 1;
+    return Number.isFinite(parsed) ? clampZoom(parsed) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function touchDistance(
+  first: { clientX: number; clientY: number },
+  second: { clientX: number; clientY: number },
+) {
+  return Math.hypot(
+    first.clientX - second.clientX,
+    first.clientY - second.clientY,
+  );
+}
 
 export type TimelineViewVariant = "day" | "3day";
 
@@ -45,6 +83,7 @@ type ThreeDayViewProps = {
   variant?: TimelineViewVariant;
   startDate: Date;
   bookingsByDateKey: Record<string, CalendarBooking[]>;
+  operatingWindowsByDateKey: Record<string, DayWindow>;
   dayStartMin: number;
   dayEndMin: number;
   todayKey: string;
@@ -64,6 +103,7 @@ type DayColumn = {
   dateKey: string;
   isToday: boolean;
   bookings: CalendarBooking[];
+  operatingWindow: DayWindow;
 };
 
 type PendingSlide = {
@@ -108,6 +148,48 @@ function addDaysLocal(date: Date, days: number) {
   return next;
 }
 
+const INITIAL_SCROLL_BUFFER_MIN = 30;
+const INITIAL_SCROLL_PADDING_PX = 8;
+
+function visibleCenterDateKeys(
+  startDate: Date,
+  variant: TimelineViewVariant,
+): string[] {
+  const count = variant === "day" ? 1 : 3;
+  const keys: string[] = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    keys.push(dateKeyFromLocalDate(addDaysLocal(startDate, offset)));
+  }
+  return keys;
+}
+
+function resolveInitialScrollMin(
+  visibleDateKeys: string[],
+  operatingWindowsByDateKey: Record<string, DayWindow>,
+  todayKey: string,
+  nowMin: number | null,
+  canvasStartMin: number,
+): number {
+  if (visibleDateKeys.includes(todayKey) && nowMin !== null) {
+    const todayWindow = operatingWindowsByDateKey[todayKey];
+    const openMin = todayWindow?.closed
+      ? canvasStartMin
+      : (todayWindow?.dayStartMin ?? canvasStartMin);
+    return Math.max(openMin, nowMin - INITIAL_SCROLL_BUFFER_MIN);
+  }
+
+  let earliestOpen = Infinity;
+  for (const dateKey of visibleDateKeys) {
+    const window = operatingWindowsByDateKey[dateKey];
+    if (!window || window.closed) {
+      continue;
+    }
+    earliestOpen = Math.min(earliestOpen, window.dayStartMin);
+  }
+
+  return Number.isFinite(earliestOpen) ? earliestOpen : canvasStartMin;
+}
+
 function sameDay(a: Date, b: Date) {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -131,6 +213,7 @@ function buildDays(
   start: Date,
   todayKey: string,
   bookingsByDateKey: Record<string, CalendarBooking[]>,
+  operatingWindowsByDateKey: Record<string, DayWindow>,
   variant: TimelineViewVariant,
 ): DayColumn[] {
   return columnOffsets(variant).map((offset) => {
@@ -141,6 +224,11 @@ function buildDays(
       dateKey,
       isToday: dateKey === todayKey,
       bookings: bookingsByDateKey[dateKey] ?? [],
+      operatingWindow: operatingWindowsByDateKey[dateKey] ?? {
+        dayStartMin: 9 * 60,
+        dayEndMin: 17 * 60,
+        closed: false,
+      },
     };
   });
 }
@@ -154,11 +242,29 @@ function ApptBody({
   booking,
   blockHeight,
   compact,
+  dayLayout,
 }: {
   booking: CalendarBooking;
   blockHeight: number;
   compact: boolean;
+  dayLayout: boolean;
 }) {
+  if (dayLayout) {
+    const showTime = blockHeight > 32;
+    return (
+      <>
+        <span className="sp-three-appt-name">
+          {booking.clientName} · {booking.serviceName}
+        </span>
+        {showTime ? (
+          <span className="sp-three-appt-time">
+            {formatTimeRange24(booking.startMin, booking.endMin)}
+          </span>
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <>
       <span className="sp-three-appt-name">
@@ -180,6 +286,7 @@ export function ThreeDayView({
   variant = "3day",
   startDate,
   bookingsByDateKey,
+  operatingWindowsByDateKey,
   dayStartMin,
   dayEndMin,
   todayKey,
@@ -192,10 +299,21 @@ export function ThreeDayView({
 }: ThreeDayViewProps) {
   const isDayVariant = variant === "day";
   const visibleCount = isDayVariant ? 1 : 3;
-  const pxPerMin = isDayVariant ? DAY_PX_PER_MIN : THREE_PX_PER_MIN;
+  const basePxPerMin = isDayVariant ? DAY_PX_PER_MIN : THREE_PX_PER_MIN;
   const minBlockPx = isDayVariant ? MIN_BLOCK_PX_DAY : MIN_BLOCK_PX_THREE;
+  const [zoom, setZoomState] = useState(() => readStoredZoom(variant));
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const setZoom = useCallback((next: number | ((prev: number) => number)) => {
+    setZoomState((prev) => {
+      const value = typeof next === "function" ? next(prev) : next;
+      return clampZoom(value);
+    });
+  }, []);
+  const pxPerMin = basePxPerMin * zoom;
   const pxPerMinRef = useRef(pxPerMin);
   pxPerMinRef.current = pxPerMin;
+  const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const columnsRef = useRef<HTMLDivElement>(null);
   const renderStartRef = useRef(startOfLocalDay(startDate));
@@ -214,6 +332,7 @@ export function ThreeDayView({
     y: number;
     axis: "x" | "y" | null;
   } | null>(null);
+  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const slotLongPressTimerRef = useRef<number | null>(null);
   const slotPressRef = useRef<{
@@ -233,6 +352,7 @@ export function ThreeDayView({
   } | null>(null);
   const edgeTimerRef = useRef<number | null>(null);
   const edgeDirRef = useRef<-1 | 1 | null>(null);
+  const initialScrollDoneRef = useRef(false);
 
   const [renderStart, setRenderStart] = useState(() =>
     startOfLocalDay(startDate),
@@ -242,15 +362,99 @@ export function ThreeDayView({
   const [animating, setAnimating] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
   const [edgeHint, setEdgeHint] = useState<-1 | 1 | null>(null);
+  const [isPinching, setIsPinching] = useState(false);
+
+  useEffect(() => {
+    setZoomState(readStoredZoom(variant));
+  }, [variant]);
+
+  useEffect(() => {
+    initialScrollDoneRef.current = false;
+  }, [variant]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        `${TIMELINE_ZOOM_STORAGE_KEY}-${variant}`,
+        String(zoom),
+      );
+    } catch {
+      /* ignore quota / private mode */
+    }
+  }, [zoom, variant]);
+
+  useEffect(() => {
+    const el = columnsRef.current;
+    if (!el) {
+      return;
+    }
+    function onWheel(event: WheelEvent) {
+      if (!event.ctrlKey && !event.metaKey) {
+        return;
+      }
+      event.preventDefault();
+      const delta = event.deltaY > 0 ? -TIMELINE_ZOOM_STEP : TIMELINE_ZOOM_STEP;
+      setZoom((current) => current + delta);
+    }
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [setZoom]);
 
   const span = Math.max(dayEndMin - dayStartMin, 60);
   const height = span * pxPerMin;
-  const days = buildDays(renderStart, todayKey, bookingsByDateKey, variant);
+  const days = buildDays(
+    renderStart,
+    todayKey,
+    bookingsByDateKey,
+    operatingWindowsByDateKey,
+    variant,
+  );
 
   const hours: number[] = [];
   for (let min = dayStartMin; min < dayEndMin; min += 60) {
     hours.push(min);
   }
+
+  const centerDateKeys = useMemo(
+    () => visibleCenterDateKeys(startDate, variant),
+    [startDate, variant],
+  );
+  const anchorDateKey = centerDateKeys[0] ?? dateKeyFromLocalDate(startDate);
+  const anchorWindow = operatingWindowsByDateKey[anchorDateKey];
+  const todayWindow = operatingWindowsByDateKey[todayKey];
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || initialScrollDoneRef.current) {
+      return;
+    }
+    const scrollEl = root.closest(".sp-today-scroll");
+    if (!(scrollEl instanceof HTMLElement)) {
+      return;
+    }
+
+    const targetMin = resolveInitialScrollMin(
+      centerDateKeys,
+      operatingWindowsByDateKey,
+      todayKey,
+      nowMin,
+      dayStartMin,
+    );
+    const top =
+      (targetMin - dayStartMin) * pxPerMinRef.current - INITIAL_SCROLL_PADDING_PX;
+
+    requestAnimationFrame(() => {
+      scrollEl.scrollTop = Math.max(0, top);
+      initialScrollDoneRef.current = true;
+    });
+  }, [
+    centerDateKeys,
+    dayStartMin,
+    nowMin,
+    operatingWindowsByDateKey,
+    todayKey,
+    variant,
+  ]);
 
   useEffect(() => {
     onSwipePrevRef.current = onSwipePrev;
@@ -500,10 +704,13 @@ export function ThreeDayView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startDate]);
 
-  function snapStartMin(raw: number, durationMin: number) {
-    const maxStart = Math.max(dayStartMin, dayEndMin - Math.max(durationMin, 5));
+  function snapStartMin(raw: number, durationMin: number, dateKey: string) {
+    const window = operatingWindowsByDateKey[dateKey];
+    const opStart = window?.closed ? dayStartMin : (window?.dayStartMin ?? dayStartMin);
+    const opEnd = window?.closed ? dayStartMin : (window?.dayEndMin ?? dayEndMin);
+    const maxStart = Math.max(opStart, opEnd - Math.max(durationMin, 5));
     const snapped = Math.round(raw / 5) * 5;
-    return Math.min(Math.max(snapped, dayStartMin), maxStart);
+    return Math.min(Math.max(snapped, opStart), maxStart);
   }
 
   function hitTestDrop(
@@ -531,7 +738,7 @@ export function ThreeDayView({
       const raw = dayStartMin + y / pxPerMinRef.current;
       return {
         dateKey,
-        startMin: snapStartMin(raw, durationMin),
+        startMin: snapStartMin(raw, durationMin, dateKey),
       };
     }
     return null;
@@ -920,7 +1127,12 @@ export function ThreeDayView({
         return;
       }
       const minutes = minutesFromY(press.clientY, press.column);
-      if (minutes !== null) {
+      const window = operatingWindowsByDateKey[press.dateKey];
+      if (
+        minutes !== null &&
+        window &&
+        isWithinOperatingHours(window, minutes)
+      ) {
         try {
           navigator.vibrate?.(10);
         } catch {
@@ -952,11 +1164,25 @@ export function ThreeDayView({
   }
 
   function handleTouchStart(event: TouchEvent<HTMLDivElement>) {
-    if (
-      animatingRef.current ||
-      activeDragRef.current ||
-      (event.target as HTMLElement).closest(".sp-three-appt")
-    ) {
+    if (animatingRef.current || activeDragRef.current) {
+      return;
+    }
+    if (event.touches.length === 2) {
+      const first = event.touches[0];
+      const second = event.touches[1];
+      if (!first || !second) {
+        return;
+      }
+      pinchRef.current = {
+        dist: touchDistance(first, second),
+        zoom: zoomRef.current,
+      };
+      setIsPinching(true);
+      touchRef.current = null;
+      clearSlotLongPress();
+      return;
+    }
+    if ((event.target as HTMLElement).closest(".sp-three-appt")) {
       return;
     }
     const touch = event.touches[0];
@@ -974,6 +1200,27 @@ export function ThreeDayView({
     if (activeDragRef.current) {
       return;
     }
+
+    if (event.touches.length === 2 && pinchRef.current) {
+      event.preventDefault();
+      const first = event.touches[0];
+      const second = event.touches[1];
+      if (!first || !second) {
+        return;
+      }
+      const dist = touchDistance(first, second);
+      if (pinchRef.current.dist <= 0) {
+        return;
+      }
+      const scale = dist / pinchRef.current.dist;
+      setZoom(pinchRef.current.zoom * scale);
+      return;
+    }
+
+    if (pinchRef.current) {
+      return;
+    }
+
     const state = touchRef.current;
     const touch = event.touches[0];
     if (!state || !touch || animatingRef.current) {
@@ -1002,7 +1249,11 @@ export function ThreeDayView({
     setDragOffset(Math.max(-max, Math.min(max, dx)));
   }
 
-  function handleTouchEnd() {
+  function handleTouchEnd(event: TouchEvent<HTMLDivElement>) {
+    if (event.touches.length < 2) {
+      pinchRef.current = null;
+      setIsPinching(false);
+    }
     if (activeDragRef.current) {
       return;
     }
@@ -1070,12 +1321,14 @@ export function ThreeDayView({
 
   return (
     <div
+      ref={rootRef}
       className={[
         "sp-three-day",
         isDayVariant ? "is-day-variant" : "",
         activeDrag ? "is-booking-drag" : "",
         edgeHint === 1 ? "is-edge-next" : "",
         edgeHint === -1 ? "is-edge-prev" : "",
+        isPinching ? "is-pinching" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -1141,6 +1394,22 @@ export function ThreeDayView({
                 onPointerUp={handleSlotPointerEnd}
                 onPointerCancel={handleSlotPointerEnd}
               >
+                {closedBandsForDay(
+                  dayStartMin,
+                  dayEndMin,
+                  day.operatingWindow,
+                ).map((band) => (
+                  <div
+                    key={`${band.startMin}-${band.endMin}`}
+                    className="sp-three-closed-band"
+                    style={{
+                      top: (band.startMin - dayStartMin) * pxPerMin,
+                      height: (band.endMin - band.startMin) * pxPerMin,
+                    }}
+                    aria-hidden
+                  />
+                ))}
+
                 {hours.map((min) => (
                   <div
                     key={min}
@@ -1222,6 +1491,7 @@ export function ThreeDayView({
                         booking={booking}
                         blockHeight={blockHeight}
                         compact={!isDayVariant}
+                        dayLayout={isDayVariant}
                       />
                     </button>
                   );
@@ -1254,6 +1524,7 @@ export function ThreeDayView({
             }}
             blockHeight={activeDrag.height}
             compact={!isDayVariant}
+            dayLayout={isDayVariant}
           />
         </div>
       ) : null}

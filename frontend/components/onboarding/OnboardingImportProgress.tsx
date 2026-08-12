@@ -6,7 +6,7 @@ import type {
   EnrichProgressEvent,
   EnrichStage,
   OnboardingEnrichmentResult,
-} from "@/lib/signup-api";
+} from "@/lib/http/signup";
 
 type OnboardingImportProgressProps = {
   busy: boolean;

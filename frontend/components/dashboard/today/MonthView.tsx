@@ -1,10 +1,10 @@
 "use client";
 
-import type { CalendarBooking, DayBookingMeta } from "@/lib/bookings-api";
+import type { CalendarBooking, DayBookingMeta } from "@/lib/supabase/bookings";
 import {
   dateKeyFromLocalDate,
   formatClock,
-} from "@/lib/bookings-api";
+} from "@/lib/supabase/bookings";
 
 type MonthViewProps = {
   month: Date;

@@ -1,4 +1,5 @@
 import type { StudioDraft } from "@/components/onboarding/StudioStep";
+import { extractZipFromAddress } from "@/lib/address-timezone";
 import type { DayHoursRow, DayKey } from "@/lib/onboarding-hours";
 import type { EditableService } from "@/lib/onboarding-services";
 
@@ -68,6 +69,12 @@ export function loadOnboardingDraft(userId: string): OnboardingDraft | null {
         name: String(parsed.studio.name ?? ""),
         location: String(parsed.studio.location ?? ""),
         phone: String(parsed.studio.phone ?? ""),
+        zipCode: String(
+          parsed.studio.zipCode ??
+            extractZipFromAddress(String(parsed.studio.location ?? "")) ??
+            "",
+        ),
+        timezone: String(parsed.studio.timezone ?? ""),
       },
       studioAutofill: parsed.studioAutofill ?? {},
       services: parsed.services,

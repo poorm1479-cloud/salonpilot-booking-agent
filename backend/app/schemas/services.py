@@ -39,12 +39,30 @@ class PriceUnit(StrEnum):
     consultation_required = "consultation_required"
 
 
+class ServiceTone(StrEnum):
+    accent = "accent"
+    ink = "ink"
+    coral = "coral"
+    teal = "teal"
+    amber = "amber"
+    sky = "sky"
+    rose = "rose"
+    violet = "violet"
+    mint = "mint"
+    plum = "plum"
+    slate = "slate"
+    berry = "berry"
+
+
 class ServiceCreate(BaseModel):
     """Confirmed service payload for bulk save (duration required)."""
 
     name: str = Field(min_length=1, max_length=_NAME_MAX_LEN)
     duration_minutes: int = Field(gt=0, le=_DURATION_MAX)
     category: str = Field(default="General", max_length=_CATEGORY_MAX_LEN)
+    tone: ServiceTone | None = None
+    image_url: str | None = Field(default=None, max_length=2048)
+    image_urls: list[str] | None = None
     # deprecated — use price_min/price_max instead
     # Dual-written for RPC/legacy column compatibility until services.price is dropped.
     price: float | None = None
@@ -98,6 +116,9 @@ class ServiceOut(BaseModel):
     name: str
     duration_minutes: int
     category: str = "General"
+    tone: ServiceTone | None = None
+    image_url: str | None = Field(default=None, max_length=2048)
+    image_urls: list[str] | None = None
     # deprecated — use price_min/price_max instead
     price: float | None = None
     price_min: float | None = None
@@ -123,6 +144,12 @@ class BulkReplaceServicesResponse(BaseModel):
     onboarding_completed_at: datetime | None = None
 
 
+class ListTenantServicesResponse(BaseModel):
+    tenant_id: str
+    services: list[ServiceOut]
+    amenities: list[str] = Field(default_factory=list)
+
+
 class UpdateBusinessHoursRequest(BaseModel):
     business_hours: dict[str, Any]
 
@@ -131,6 +158,11 @@ class UpdateBusinessHoursResponse(BaseModel):
     tenant_id: str
     business_hours: dict[str, Any]
     onboarding_completed_at: datetime | None = None
+
+
+class GetBusinessHoursResponse(BaseModel):
+    tenant_id: str
+    business_hours: dict[str, Any] | None = None
 
 
 def service_catalog_item_to_service_create(
@@ -180,4 +212,10 @@ def service_create_to_rpc_payload(item: ServiceCreate) -> dict[str, Any]:
         payload.pop("included_items", None)
     if payload.get("price_unit") is None:
         payload.pop("price_unit", None)
+    if payload.get("tone") is None:
+        payload.pop("tone", None)
+    if payload.get("image_url") is None:
+        payload.pop("image_url", None)
+    if payload.get("image_urls") is None:
+        payload.pop("image_urls", None)
     return payload

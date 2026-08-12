@@ -1,20 +1,22 @@
 "use client";
 
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, LayoutGrid, List } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
-import { PriceUnit, ServiceSource, ServiceType } from "@shared/services";
-
-import { ServicesEditor } from "@/components/onboarding/ServicesEditor";
-import { ServicesImportSheet } from "@/components/onboarding/ServicesImportSheet";
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
-import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
-  BookingsApiError,
-  getTenantAmenities,
-  listSettingsServices,
-} from "@/lib/bookings-api";
-import { findExistingTenantId } from "@/lib/ensure-tenant";
+  PriceUnit,
+  ServiceSource,
+  ServiceType,
+  type ServiceOut,
+  type ServiceTone,
+} from "@shared/services";
+
+import {
+  ServicesEditor,
+  type ServicesViewMode,
+} from "@/components/onboarding/ServicesEditor";
+import { ServicesImportSheet } from "@/components/onboarding/ServicesImportSheet";
+import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
 import {
   emptyService,
   serviceRowsToEditable,
@@ -22,19 +24,37 @@ import {
   validateEditableServices,
   type EditableService,
 } from "@/lib/onboarding-services";
-import { bulkReplaceServices, SignupApiError } from "@/lib/signup-api";
-import { getSupabase } from "@/lib/supabase";
+import {
+  bulkReplaceServices,
+  listTenantServices,
+  SignupApiError,
+} from "@/lib/http/signup";
+import { getSupabase } from "@/lib/supabase/client";
+import { uploadServiceImage } from "@/lib/supabase/service-images";
 
 import "@/components/auth/auth.css";
+import "@/components/onboarding/onboarding-screen.css";
 
-function coerceServiceRows(
-  rows: Awaited<ReturnType<typeof listSettingsServices>>,
-): EditableService[] {
+const VIEW_MODE_STORAGE_KEY = "services-settings-view";
+
+function readStoredViewMode(): ServicesViewMode {
+  if (typeof window === "undefined") {
+    return "list";
+  }
+  const stored = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+  return stored === "icons" ? "icons" : "list";
+}
+
+function coerceServiceRows(rows: ServiceOut[]): EditableService[] {
+  const active = rows.filter((row) => row.is_active !== false);
   return serviceRowsToEditable(
-    rows.map((row) => ({
+    active.map((row) => ({
       id: row.id,
       name: row.name,
       category: row.category,
+      tone: row.tone as ServiceTone | null,
+      image_url: row.image_url,
+      image_urls: row.image_urls,
       duration_minutes: row.duration_minutes,
       price: row.price,
       price_min: row.price_min,
@@ -57,14 +77,20 @@ function coerceServiceRows(
 
 export function ServicesSettingsScreen() {
   const router = useRouter();
-  const { session } = useDashboard();
+  const { session, tenantId: bootTenantId } = useDashboard();
+  const supabase = getSupabase();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(null);
+  const [tenantId, setTenantId] = useState<string | null>(bootTenantId);
   const [amenities, setAmenities] = useState<string[]>([]);
   const [services, setServices] = useState<EditableService[]>([emptyService()]);
   const [importSheetOpen, setImportSheetOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<ServicesViewMode>("list");
+
+  useEffect(() => {
+    setViewMode(readStoredViewMode());
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,29 +99,21 @@ export function ServicesSettingsScreen() {
       setLoading(true);
       setError(null);
       try {
-        const supabase = getSupabase();
-        if (!supabase) {
-          throw new BookingsApiError("Supabase is not configured.");
-        }
-        const nextTenantId = await findExistingTenantId(
-          supabase,
-          session.user.id,
-        );
+        const nextTenantId = bootTenantId;
         if (!nextTenantId) {
-          throw new BookingsApiError("No salon found for this account.");
+          throw new SignupApiError("No salon found for this account.");
         }
-        const [rows, nextAmenities] = await Promise.all([
-          listSettingsServices(supabase, nextTenantId),
-          getTenantAmenities(supabase, nextTenantId),
-        ]);
+        const result = await listTenantServices(
+          nextTenantId,
+          session.access_token,
+        );
         if (cancelled) {
           return;
         }
         setTenantId(nextTenantId);
-        setAmenities(nextAmenities);
-        setServices(
-          rows.length > 0 ? coerceServiceRows(rows) : [emptyService()],
-        );
+        setAmenities(result.amenities);
+        const coerced = coerceServiceRows(result.services);
+        setServices(coerced.length > 0 ? coerced : [emptyService()]);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -113,7 +131,22 @@ export function ServicesSettingsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [session.user.id]);
+  }, [bootTenantId, session.access_token]);
+
+  const handleUploadImage = useCallback(
+    async (file: File, serviceKey: string) => {
+      if (!supabase || !tenantId) {
+        throw new Error("Upload is not available right now.");
+      }
+      return uploadServiceImage(supabase, tenantId, serviceKey, file);
+    },
+    [supabase, tenantId],
+  );
+
+  function handleViewModeChange(next: ServicesViewMode) {
+    setViewMode(next);
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, next);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -138,7 +171,7 @@ export function ServicesSettingsScreen() {
         payload,
         amenities,
       );
-      router.push("/dashboard/settings");
+      router.push("/dashboard/settings/salon");
     } catch (err) {
       setError(
         err instanceof SignupApiError
@@ -161,36 +194,67 @@ export function ServicesSettingsScreen() {
             <button
               type="button"
               className="sp-detail-back"
-              onClick={() => router.push("/dashboard/settings")}
+              onClick={() => router.push("/dashboard/settings/salon")}
             >
               <ChevronLeft size={22} strokeWidth={2} aria-hidden />
-              Settings
+              Your Salon
             </button>
-            <ColorModeToggle />
           </header>
-
-          <header className="sp-page-header">
-            <h1>Services</h1>
-          </header>
+          <div className="sp-services-toolbar">
+            <h2 className="sp-services-toolbar-label">Service menu</h2>
+            <div
+              className="sp-services-view-toggle"
+              role="group"
+              aria-label="Service view"
+            >
+              <button
+                type="button"
+                className={
+                  viewMode === "list"
+                    ? "sp-services-view-btn is-active"
+                    : "sp-services-view-btn"
+                }
+                aria-label="List view"
+                aria-pressed={viewMode === "list"}
+                disabled={loading}
+                onClick={() => handleViewModeChange("list")}
+              >
+                <List size={16} strokeWidth={2} aria-hidden />
+              </button>
+              <button
+                type="button"
+                className={
+                  viewMode === "icons"
+                    ? "sp-services-view-btn is-active"
+                    : "sp-services-view-btn"
+                }
+                aria-label="Icon view"
+                aria-pressed={viewMode === "icons"}
+                disabled={loading}
+                onClick={() => handleViewModeChange("icons")}
+              >
+                <LayoutGrid size={16} strokeWidth={2} aria-hidden />
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="sp-settings-scroll">
           <section className="sp-settings-block">
-            <div className="sp-settings-block-head">
-              <h2>Service menu</h2>
-            </div>
             {loading ? (
               <p className="sp-settings-inline-status">Loading services…</p>
             ) : (
               <div className="sp-settings-editor-bridge">
                 <ServicesEditor
                   layout="fields"
+                  viewMode={viewMode}
                   services={services}
                   busy={saving}
                   error={error}
                   onChange={setServices}
                   onSubmit={() => undefined}
                   onBack={() => undefined}
+                  onUploadImage={tenantId ? handleUploadImage : undefined}
                   subtitle={null}
                 />
               </div>

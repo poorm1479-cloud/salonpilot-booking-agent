@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase/client";
 import {
   bulkReplaceServices,
   enrichOnboardingStream,
@@ -13,7 +13,7 @@ import {
   type EnrichProgressEvent,
   type ServiceCatalogItem,
   type ServiceCreate,
-} from "@/lib/signup-api";
+} from "@/lib/http/signup";
 import { PriceUnit, ServiceSource, ServiceType } from "@shared/services";
 import { getStoredTenantId } from "@/lib/tenant-storage";
 

@@ -3,20 +3,22 @@
 import { ChevronLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
-
 import "@/components/auth/auth.css";
 
 type SettingsPlaceholderScreenProps = {
   title: string;
   summary: string;
   details: string;
+  backHref?: string;
+  backLabel?: string;
 };
 
 export function SettingsPlaceholderScreen({
   title,
   summary,
   details,
+  backHref = "/dashboard/settings",
+  backLabel = "More",
 }: SettingsPlaceholderScreenProps) {
   const router = useRouter();
 
@@ -27,12 +29,11 @@ export function SettingsPlaceholderScreen({
           <button
             type="button"
             className="sp-detail-back"
-            onClick={() => router.push("/dashboard/settings")}
+            onClick={() => router.push(backHref)}
           >
             <ChevronLeft size={22} strokeWidth={2} aria-hidden />
-            Settings
+            {backLabel}
           </button>
-          <ColorModeToggle />
         </header>
 
         <header className="sp-page-header">

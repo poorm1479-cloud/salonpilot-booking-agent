@@ -51,6 +51,15 @@ _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _plan_has_ai_assistant(plan: str | None) -> bool:
+    normalized = (plan or "basic").strip().lower()
+    if normalized in {"free", "basic"}:
+        return False
+    if normalized in {"pro", "plus", "premium", "salon"}:
+        return True
+    return False
+
+
 def _validate_slug(slug: str) -> str:
     normalized = slug.strip().lower()
     if not _SLUG_RE.match(normalized) or not (2 <= len(normalized) <= 32):
@@ -132,6 +141,9 @@ def _service_out(raw: dict) -> PublicServiceOut:
         price_max=_optional_float(raw.get("price_max")),
         price_unit=str(raw["price_unit"]) if raw.get("price_unit") is not None else None,
         category=str(raw.get("category") or "General"),
+        tone=str(raw["tone"]) if raw.get("tone") is not None else None,
+        image_url=str(raw["image_url"]) if raw.get("image_url") is not None else None,
+        image_urls=[str(url) for url in raw.get("image_urls") or []] or None,
         requires_consultation=bool(raw.get("requires_consultation") or False),
     )
 
@@ -150,10 +162,17 @@ def _optional_float(value: object) -> float | None:
 def get_public_book_page(
     slug: str,
     public_book_repository: PublicBookRepository = Depends(get_public_book_repository),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
 ) -> PublicBookPageResponse:
     normalized = _validate_slug(slug)
     payload = public_book_repository.get_page(normalized)
     services_raw = payload.get("services") or []
+    tenant = tenant_repository.find_public_book_tenant_by_slug(normalized)
+    owner_plan = (
+        tenant_repository.get_owner_selected_plan(tenant.tenant_id)
+        if tenant is not None
+        else None
+    )
     return PublicBookPageResponse(
         slug=str(payload.get("slug") or normalized),
         name=str(payload.get("name") or ""),
@@ -168,6 +187,7 @@ def get_public_book_page(
         else None,
         amenities=[str(item) for item in (payload.get("amenities") or [])],
         services=[_service_out(service) for service in services_raw],
+        ai_assistant_enabled=_plan_has_ai_assistant(owner_plan),
     )
 
 
@@ -199,10 +219,25 @@ def get_public_book_slots(
                 time=str(slot["time"]),
                 staff_id=str(slot["staff_id"]),
                 staff_name=str(slot["staff_name"]),
+                available=bool(slot.get("available", True)),
             )
             for slot in slots_raw
         ]
     )
+
+
+def _normalize_email(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    value = raw.strip().lower()
+    if not value:
+        return None
+    if "@" not in value or "." not in value.split("@")[-1] or len(value) > 254:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a valid email address",
+        )
+    return value
 
 
 @router.post(
@@ -214,6 +249,7 @@ def get_public_book_slots(
 def create_public_booking(
     slug: str,
     body: PublicCreateBookingRequest,
+    background_tasks: BackgroundTasks,
     public_book_repository: PublicBookRepository = Depends(get_public_book_repository),
 ) -> PublicCreateBookingResponse:
     normalized = _validate_slug(slug)
@@ -226,6 +262,7 @@ def create_public_booking(
             detail="Name is required",
         )
     phone = _normalize_phone(body.customer_phone)
+    customer_email = _normalize_email(body.customer_email)
 
     # notes intentionally unused until a public notes column exists
     _ = body.notes
@@ -238,7 +275,26 @@ def create_public_booking(
         customer_name=customer_name,
         customer_phone=phone,
         staff_id=body.staff_id,
+        customer_email=customer_email,
     )
+
+    tenant_id = str(payload.get("tenant_id") or "")
+    if tenant_id and customer_email:
+        from app.services.booking_email import send_public_booking_email_if_enabled
+
+        background_tasks.add_task(
+            send_public_booking_email_if_enabled,
+            tenant_id=tenant_id,
+            customer_email=customer_email,
+            customer_name=str(payload.get("customer_name") or customer_name),
+            salon_name=str(payload.get("salon_name") or ""),
+            service_name=str(payload["service_name"]),
+            date=str(payload["date"]),
+            time=str(payload["time"]),
+            staff_name=str(payload["staff_name"]),
+            status=str(payload["status"]),
+        )
+
     return PublicCreateBookingResponse(
         booking_id=str(payload["booking_id"]),
         status=str(payload["status"]),
@@ -261,6 +317,12 @@ def create_public_chat_session(
     session_manager: SessionManager = Depends(get_session_manager),
 ) -> PublicChatSessionResponse:
     tenant = _require_public_tenant(slug, tenant_repository)
+    owner_plan = tenant_repository.get_owner_selected_plan(tenant.tenant_id)
+    if not _plan_has_ai_assistant(owner_plan):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="AI assistant is not available on this booking page",
+        )
     try:
         context = session_manager.create_session(
             tenant_id=tenant.tenant_id,
@@ -300,6 +362,12 @@ async def public_chat_turn(
     orchestrator: ConversationOrchestrator = Depends(get_conversation_orchestrator),
 ) -> PublicChatTurnResponse:
     tenant = _require_public_tenant(slug, tenant_repository)
+    owner_plan = tenant_repository.get_owner_selected_plan(tenant.tenant_id)
+    if not _plan_has_ai_assistant(owner_plan):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="AI assistant is not available on this booking page",
+        )
     session = session_manager.get_session(body.session_id)
     if session is None:
         raise HTTPException(

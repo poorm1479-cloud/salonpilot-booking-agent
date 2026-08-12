@@ -4,14 +4,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, ExternalLink, Share2 } from "lucide-react";
 
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
-import { findExistingTenantId } from "@/lib/ensure-tenant";
+import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
 import {
   getTenantBookLink,
   SignupApiError,
   updateTenantPublicSlug,
-} from "@/lib/signup-api";
-import { getSupabase } from "@/lib/supabase";
+} from "@/lib/http/signup";
 
 const SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/;
 
@@ -23,10 +21,13 @@ function buildBookUrl(slug: string): string {
 }
 
 export function BookLinkScreen() {
+  const { session, tenantId: bootTenantId } = useDashboard();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(null);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [tenantId, setTenantId] = useState<string | null>(bootTenantId);
+  const [accessToken, setAccessToken] = useState<string | null>(
+    session.access_token,
+  );
   const [slug, setSlug] = useState("");
   const [draftSlug, setDraftSlug] = useState("");
   const [editing, setEditing] = useState(false);
@@ -43,22 +44,12 @@ export function BookLinkScreen() {
       setLoading(true);
       setError(null);
       try {
-        const supabase = getSupabase();
-        if (!supabase) {
-          throw new SignupApiError("Supabase is not configured");
-        }
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (!session?.user || !session.access_token) {
-          throw new SignupApiError("Sign in required");
-        }
-        const nextTenantId = await findExistingTenantId(
-          supabase,
-          session.user.id,
-        );
+        const nextTenantId = bootTenantId;
         if (!nextTenantId) {
           throw new SignupApiError("No salon found for this account");
+        }
+        if (!session.access_token) {
+          throw new SignupApiError("Sign in required");
         }
         const link = await getTenantBookLink(
           nextTenantId,
@@ -88,7 +79,7 @@ export function BookLinkScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [bootTenantId, session.access_token]);
 
   function showFlash(message: string) {
     setFlash(message);
@@ -161,7 +152,6 @@ export function BookLinkScreen() {
     <div className="sp-screen sp-screen-book-link">
       <header className="sp-page-header">
         <h1>Book Link</h1>
-        <ColorModeToggle />
       </header>
 
       <p className="sp-lede">

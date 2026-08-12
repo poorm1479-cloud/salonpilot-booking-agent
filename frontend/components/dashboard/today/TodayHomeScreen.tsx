@@ -1,46 +1,44 @@
 "use client";
 
-import Link from "next/link";
-import { Bell, Scissors, Settings } from "lucide-react";
+import dynamic from "next/dynamic";
+import { Bell, Scissors } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { useDashboard } from "@/components/dashboard/shell/DashboardShell";
-import {
-  BookingAddSheet,
-  type BookingAddDraft,
-  type BookingAddPrefill,
+import type {
+  BookingAddDraft,
+  BookingAddPrefill,
 } from "@/components/dashboard/today/BookingAddSheet";
 import { BookingFab } from "@/components/dashboard/today/BookingFab";
 import {
+  confirmHeldBooking,
   createBooking,
   dateFromDateKey,
+  dayBoundsUtc,
   filterBookingsForDateKey,
   formatClock,
-  getTenantCalendarContext,
   listActiveServices,
   listBookingsInRange,
-  monthBoundsUtc,
+  listHeldBookings,
   nowInTimeZone,
   resolveDayWindow,
-  type BookingTone,
   type CalendarBooking,
   type CalendarService,
-} from "@/lib/bookings-api";
+} from "@/lib/supabase/bookings";
 import {
   createClient,
   listClientOptions,
   type ClientOption,
-} from "@/lib/clients-api";
-import { findExistingTenantId } from "@/lib/ensure-tenant";
-import { getSupabase } from "@/lib/supabase";
+} from "@/lib/supabase/clients";
+import { getSupabase } from "@/lib/supabase/client";
 
-const TONE_HEX: Record<BookingTone, string> = {
-  blue: "#2AABEE",
-  green: "#34C759",
-  orange: "#FF9F0A",
-  purple: "#AF52DE",
-};
+const BookingAddSheet = dynamic(
+  () =>
+    import("@/components/dashboard/today/BookingAddSheet").then((mod) => ({
+      default: mod.BookingAddSheet,
+    })),
+  { ssr: false },
+);
 
 const MIN_GAP_FOR_SLOT = 30;
 
@@ -89,6 +87,17 @@ function statusMeta(booking: CalendarBooking, nowMin: number) {
   };
 }
 
+function greetingForMinutes(minutes: number): string {
+  const hour = Math.floor(minutes / 60);
+  if (hour < 12) {
+    return "Good morning";
+  }
+  if (hour < 17) {
+    return "Good afternoon";
+  }
+  return "Good evening";
+}
+
 function relativeStartLabel(startMin: number, nowMin: number): string {
   const diff = startMin - nowMin;
   if (diff <= 0) {
@@ -103,6 +112,22 @@ function relativeStartLabel(startMin: number, nowMin: number): string {
     return `in ${hours} hr`;
   }
   return `in ${hours} hr ${mins} min`;
+}
+
+function formatPendingWhen(
+  booking: CalendarBooking,
+  todayDateKey: string,
+): string {
+  const time = formatClock(booking.startMin);
+  if (booking.dateKey === todayDateKey) {
+    return `Today · ${time}`;
+  }
+  const label = dateFromDateKey(booking.dateKey).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  return `${label} · ${time}`;
 }
 
 function buildUpcomingTimeline(
@@ -128,23 +153,24 @@ function buildUpcomingTimeline(
 }
 
 export function TodayHomeScreen() {
-  const { session } = useDashboard();
+  const {
+    tenantId,
+    timezone,
+    businessHours,
+  } = useDashboard();
   const supabase = getSupabase();
 
-  const [timezone, setTimezone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York",
-  );
-  const [businessHours, setBusinessHours] = useState<Record<
-    string,
-    unknown
-  > | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(null);
   const [bookings, setBookings] = useState<CalendarBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [detail, setDetail] = useState<CalendarBooking | null>(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [pendingBookings, setPendingBookings] = useState<CalendarBooking[]>([]);
+  const [pendingLoading, setPendingLoading] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [notifError, setNotifError] = useState<string | null>(null);
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetPrefill, setSheetPrefill] = useState<BookingAddPrefill | null>(
@@ -183,6 +209,13 @@ export function TodayHomeScreen() {
       setError("Supabase is not configured.");
       return;
     }
+    if (!tenantId) {
+      setLoading(false);
+      setBookings([]);
+      setPendingBookings([]);
+      setError("No salon found for this account.");
+      return;
+    }
 
     let cancelled = false;
     setLoading(true);
@@ -190,42 +223,28 @@ export function TodayHomeScreen() {
 
     void (async () => {
       try {
-        const nextTenantId = await findExistingTenantId(
-          supabase,
-          session.user.id,
-        );
-        if (!nextTenantId) {
-          if (!cancelled) {
-            setTenantId(null);
-            setBookings([]);
-            setError("No salon found for this account.");
-            setLoading(false);
-          }
-          return;
-        }
-
-        const ctx = await getTenantCalendarContext(supabase, nextTenantId);
-        const bounds = monthBoundsUtc(dateFromDateKey(now.dateKey));
-        const all = await listBookingsInRange(
-          supabase,
-          nextTenantId,
-          bounds.fromIso,
-          bounds.toIso,
-          ctx.timezone,
-        );
+        const bounds = dayBoundsUtc(now.dateKey);
+        const [all, held] = await Promise.all([
+          listBookingsInRange(
+            supabase,
+            tenantId,
+            bounds.fromIso,
+            bounds.toIso,
+            timezone,
+          ),
+          listHeldBookings(supabase, tenantId, timezone, bounds.fromIso),
+        ]);
         const today = filterBookingsForDateKey(all, now.dateKey);
 
         if (!cancelled) {
-          setTenantId(nextTenantId);
-          setTimezone(ctx.timezone);
-          setBusinessHours(ctx.businessHours);
           setBookings(today);
+          setPendingBookings(held);
           setLoading(false);
         }
       } catch (err) {
         if (!cancelled) {
-          setTenantId(null);
           setBookings([]);
+          setPendingBookings([]);
           setError(
             err instanceof Error ? err.message : "Failed to load today",
           );
@@ -237,7 +256,46 @@ export function TodayHomeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [session.user.id, supabase, now.dateKey]);
+  }, [supabase, tenantId, timezone, now.dateKey]);
+
+  useEffect(() => {
+    if (!notifOpen || !supabase || !tenantId) {
+      return;
+    }
+
+    let cancelled = false;
+    setPendingLoading(true);
+    setNotifError(null);
+
+    void (async () => {
+      try {
+        const bounds = dayBoundsUtc(now.dateKey);
+        const held = await listHeldBookings(
+          supabase,
+          tenantId,
+          timezone,
+          bounds.fromIso,
+        );
+        if (!cancelled) {
+          setPendingBookings(held);
+          setPendingLoading(false);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setNotifError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load pending bookings",
+          );
+          setPendingLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [notifOpen, supabase, tenantId, timezone, now.dateKey]);
 
   useEffect(() => {
     if (!sheetOpen || !supabase || !tenantId) {
@@ -293,7 +351,9 @@ export function TodayHomeScreen() {
     [bookings, now.minutes],
   );
 
-  const pendingCount = useMemo(
+  const pendingCount = pendingBookings.length;
+
+  const todayPendingCount = useMemo(
     () => upcoming.filter((b) => b.status === "held").length,
     [upcoming],
   );
@@ -326,6 +386,39 @@ export function TodayHomeScreen() {
   function flash(message: string) {
     setToast(message);
     window.setTimeout(() => setToast(null), 1800);
+  }
+
+  async function handleConfirmPending(booking: CalendarBooking) {
+    if (!supabase || !tenantId) {
+      setNotifError("No salon found for this account.");
+      return;
+    }
+    setConfirmingId(booking.id);
+    setNotifError(null);
+    try {
+      const confirmed = await confirmHeldBooking(
+        supabase,
+        tenantId,
+        timezone,
+        booking.id,
+      );
+      setPendingBookings((prev) => prev.filter((row) => row.id !== booking.id));
+      if (confirmed.dateKey === now.dateKey) {
+        setBookings((prev) => {
+          const without = prev.filter((row) => row.id !== confirmed.id);
+          return [...without, confirmed].sort(
+            (a, b) => a.startMin - b.startMin,
+          );
+        });
+      }
+      flash(`Confirmed ${confirmed.clientName}`);
+    } catch (err) {
+      setNotifError(
+        err instanceof Error ? err.message : "Failed to confirm booking",
+      );
+    } finally {
+      setConfirmingId(null);
+    }
   }
 
   function openAddSheet(startMin: number) {
@@ -406,11 +499,10 @@ export function TodayHomeScreen() {
     <div className="sp-screen sp-screen-today-home">
       <header className="sp-today-home-bar">
         <div className="sp-today-home-heading">
-          <h1>Today</h1>
+          <h1>{greetingForMinutes(now.minutes)}</h1>
           <p>{dateLabel}</p>
         </div>
         <div className="sp-today-home-actions">
-          <ColorModeToggle />
           <button
             type="button"
             className="sp-today-home-icon-btn"
@@ -419,26 +511,14 @@ export function TodayHomeScreen() {
                 ? `${pendingCount} pending bookings`
                 : "Notifications"
             }
-            onClick={() =>
-              flash(
-                pendingCount > 0
-                  ? `${pendingCount} pending booking${pendingCount === 1 ? "" : "s"}`
-                  : "No new notifications",
-              )
-            }
+            aria-expanded={notifOpen}
+            onClick={() => setNotifOpen(true)}
           >
             <Bell size={18} strokeWidth={2} aria-hidden />
             {pendingCount > 0 ? (
               <span className="sp-today-home-badge">{pendingCount}</span>
             ) : null}
           </button>
-          <Link
-            href="/dashboard/settings"
-            className="sp-today-home-icon-btn"
-            aria-label="Settings"
-          >
-            <Settings size={18} strokeWidth={2} aria-hidden />
-          </Link>
         </div>
       </header>
 
@@ -448,122 +528,135 @@ export function TodayHomeScreen() {
         <p className="sp-timeline-status is-error">{error}</p>
       ) : (
         <>
-          <div className="sp-today-summary-row">
-            <div className="sp-today-summary-card">
-              <p className="sp-today-summary-value is-accent">
-                {bookings.length}
-              </p>
-              <p className="sp-today-summary-label">Appointments</p>
+          <div className="sp-today-home-layout">
+            <div className="sp-today-summary-row">
+              <div className="sp-today-summary-card is-emphasis">
+                <p className="sp-today-summary-value is-accent">
+                  {bookings.length}
+                </p>
+                <p className="sp-today-summary-label">Appointments</p>
+              </div>
+              <div className="sp-today-summary-card">
+                <p className="sp-today-summary-value is-success">
+                  {confirmedCount}
+                </p>
+                <p className="sp-today-summary-label">Confirmed</p>
+              </div>
+              <div className="sp-today-summary-card">
+                <p className="sp-today-summary-value is-warning">
+                  {todayPendingCount}
+                </p>
+                <p className="sp-today-summary-label">Pending</p>
+              </div>
+              <div className="sp-today-summary-card">
+                <p className="sp-today-summary-value is-muted">
+                  {completed.length}
+                </p>
+                <p className="sp-today-summary-label">Completed</p>
+              </div>
             </div>
-            <div className="sp-today-summary-card">
-              <p className="sp-today-summary-value is-success">
-                {confirmedCount}
-              </p>
-              <p className="sp-today-summary-label">Confirmed</p>
-            </div>
-            <div className="sp-today-summary-card">
-              <p className="sp-today-summary-value is-warning">
-                {pendingCount}
-              </p>
-              <p className="sp-today-summary-label">Pending</p>
-            </div>
-          </div>
 
-          {nextUp ? (
-            <button
-              type="button"
-              className="sp-today-next-up"
-              onClick={() => setDetail(nextUp)}
-            >
-              <span className="sp-today-next-up-icon" aria-hidden>
-                <Scissors size={18} strokeWidth={2} />
-              </span>
-              <span className="sp-today-next-up-info">
-                <span className="sp-today-next-up-label">Next up</span>
-                <span className="sp-today-next-up-name">
-                  {nextUp.clientName}
-                </span>
-                <span className="sp-today-next-up-detail">
-                  {nextUp.serviceName} ·{" "}
-                  {relativeStartLabel(nextUp.startMin, now.minutes)}
-                </span>
-              </span>
-              <span className="sp-today-next-up-time">
-                {formatClock(nextUp.startMin).replace(/ (AM|PM)/, "")}
-              </span>
-            </button>
-          ) : null}
-
-          <div className="sp-today-section-header">
-            <span className="sp-today-section-title">Upcoming</span>
-          </div>
-
-          <div className="sp-today-appt-list">
-            {upcoming.length === 0 ? (
-              <p className="sp-today-empty-copy">No upcoming appointments</p>
-            ) : (
-              upcomingTimeline.map((item) => {
-                if (item.kind === "gap") {
-                  return (
-                    <button
-                      key={`gap-${item.startMin}`}
-                      type="button"
-                      className="sp-today-empty-slot"
-                      onClick={() => openAddSheet(item.startMin)}
-                    >
-                      {formatClock(item.startMin)} — Available slot
-                    </button>
-                  );
-                }
-
-                const booking = item.booking;
-                const meta = statusMeta(booking, now.minutes);
-                const duration = booking.endMin - booking.startMin;
-                return (
+            <div className="sp-today-home-main">
+              <section className="sp-today-home-panel is-next">
+                <div className="sp-today-section-header">
+                  <span className="sp-today-section-title">Next up</span>
+                </div>
+                {nextUp ? (
                   <button
-                    key={booking.id}
                     type="button"
-                    className="sp-today-appt-card"
-                    onClick={() => setDetail(booking)}
+                    className="sp-today-next-up"
+                    onClick={() => setDetail(nextUp)}
                   >
-                    <span
-                      className={`sp-today-appt-bar is-${meta.bar}`}
-                      aria-hidden
-                    />
-                    <span className="sp-today-appt-body">
-                      <span
-                        className="sp-today-appt-avatar"
-                        style={{ background: TONE_HEX[booking.tone] }}
-                        aria-hidden
-                      >
-                        {initialsFromName(booking.clientName)}
+                    <span className="sp-today-next-up-icon" aria-hidden>
+                      <Scissors size={18} strokeWidth={2} />
+                    </span>
+                    <span className="sp-today-next-up-info">
+                      <span className="sp-today-next-up-label">Guest</span>
+                      <span className="sp-today-next-up-name">
+                        {nextUp.clientName}
                       </span>
-                      <span className="sp-today-appt-details">
-                        <span className="sp-today-appt-name">
-                          {booking.clientName}
-                        </span>
-                        <span className="sp-today-appt-service">
-                          {booking.serviceName}
-                        </span>
-                      </span>
-                      <span className="sp-today-appt-right">
-                        <span className="sp-today-appt-time">
-                          {formatClock(booking.startMin)}
-                        </span>
-                        <span className="sp-today-appt-duration">
-                          {duration} min
-                        </span>
-                        <span
-                          className={`sp-today-appt-status is-${meta.pill}`}
-                        >
-                          {meta.label}
-                        </span>
+                      <span className="sp-today-next-up-detail">
+                        {nextUp.serviceName} ·{" "}
+                        {relativeStartLabel(nextUp.startMin, now.minutes)}
                       </span>
                     </span>
+                    <span className="sp-today-next-up-time">
+                      {formatClock(nextUp.startMin).replace(/ (AM|PM)/, "")}
+                    </span>
                   </button>
-                );
-              })
-            )}
+                ) : (
+                  <div className="sp-today-next-up is-empty" role="status">
+                    <span className="sp-today-next-up-info">
+                      <span className="sp-today-next-up-name">
+                        No guests waiting
+                      </span>
+                      <span className="sp-today-next-up-detail">
+                        You’re clear until the next booking
+                      </span>
+                    </span>
+                  </div>
+                )}
+              </section>
+
+              <section className="sp-today-home-panel is-upcoming">
+                <div className="sp-today-section-header">
+                  <span className="sp-today-section-title">Upcoming</span>
+                </div>
+
+                <div className="sp-today-appt-list">
+                  {upcoming.length === 0 ? (
+                    <p className="sp-today-empty-copy">
+                      No upcoming appointments
+                    </p>
+                  ) : (
+                    upcomingTimeline.map((item) => {
+                      if (item.kind === "gap") {
+                        return (
+                          <button
+                            key={`gap-${item.startMin}`}
+                            type="button"
+                            className="sp-today-empty-slot"
+                            onClick={() => openAddSheet(item.startMin)}
+                          >
+                            {formatClock(item.startMin)} — Available slot
+                          </button>
+                        );
+                      }
+
+                      const booking = item.booking;
+                      const meta = statusMeta(booking, now.minutes);
+                      const duration = booking.endMin - booking.startMin;
+                      const held = booking.status === "held";
+                      return (
+                        <button
+                          key={booking.id}
+                          type="button"
+                          className={`sp-today-tone-card is-${booking.tone}${held ? " is-held" : ""}`}
+                          onClick={() => setDetail(booking)}
+                        >
+                          <span className="sp-today-tone-card-main">
+                            <span className="sp-today-tone-card-name">
+                              {booking.clientName}
+                            </span>
+                            <span className="sp-today-tone-card-service">
+                              {booking.serviceName}
+                            </span>
+                          </span>
+                          <span className="sp-today-tone-card-meta">
+                            <span className="sp-today-tone-card-time">
+                              {formatClock(booking.startMin)}
+                            </span>
+                            <span className="sp-today-tone-card-sub">
+                              {duration} min · {meta.label}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            </div>
           </div>
 
           {completed.length > 0 ? (
@@ -649,6 +742,66 @@ export function TodayHomeScreen() {
         onSubmit={handleAddBooking}
       />
 
+      {notifOpen ? (
+        <div
+          className="sp-today-modal-overlay"
+          role="presentation"
+          onClick={() => setNotifOpen(false)}
+        >
+          <div
+            className="sp-today-modal-sheet sp-today-notif-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Notifications"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sp-today-modal-handle" aria-hidden />
+            <div className="sp-today-notif-header">
+              <h2 className="sp-today-modal-title">Notifications</h2>
+              {pendingCount > 0 ? (
+                <span className="sp-today-notif-count">{pendingCount} pending</span>
+              ) : null}
+            </div>
+
+            {pendingLoading ? (
+              <p className="sp-today-empty-copy">Loading…</p>
+            ) : notifError ? (
+              <p className="sp-timeline-status is-error">{notifError}</p>
+            ) : pendingBookings.length === 0 ? (
+              <p className="sp-today-empty-copy">No pending booking requests</p>
+            ) : (
+              <ul className="sp-today-notif-list">
+                {pendingBookings.map((booking) => (
+                  <li key={booking.id} className="sp-today-notif-item">
+                    <div className="sp-today-notif-item-top">
+                      <span className="sp-today-notif-badge">Pending</span>
+                      <span className="sp-today-notif-when">
+                        {formatPendingWhen(booking, now.dateKey)}
+                      </span>
+                    </div>
+                    <p className="sp-today-notif-name">{booking.clientName}</p>
+                    <p className="sp-today-notif-detail">
+                      {booking.serviceName} · {booking.endMin - booking.startMin}{" "}
+                      min
+                    </p>
+                    <div className="sp-today-notif-actions">
+                      <button
+                        type="button"
+                        className="sp-today-modal-btn is-primary"
+                        disabled={confirmingId === booking.id}
+                        onClick={() => void handleConfirmPending(booking)}
+                      >
+                        {confirmingId === booking.id ? "Confirming…" : "Confirm"}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       {detail ? (
         <div
           className="sp-today-modal-overlay"
@@ -686,32 +839,85 @@ export function TodayHomeScreen() {
               </span>
             </div>
             <div className="sp-today-modal-actions">
-              <button
-                type="button"
-                className="sp-today-modal-btn is-outline"
-                onClick={() => {
-                  setDetail(null);
-                  flash("Messaging soon");
-                }}
-              >
-                Message
-              </button>
-              <button
-                type="button"
-                className="sp-today-modal-btn is-primary"
-                onClick={() => {
-                  setDetail(null);
-                  flash("Check in soon");
-                }}
-              >
-                Check in
-              </button>
+              {detail.status === "held" ? (
+                <button
+                  type="button"
+                  className="sp-today-modal-btn is-primary"
+                  disabled={confirmingId === detail.id}
+                  onClick={() => {
+                    void (async () => {
+                      if (!supabase || !tenantId) {
+                        setNotifError("No salon found for this account.");
+                        return;
+                      }
+                      setConfirmingId(detail.id);
+                      setNotifError(null);
+                      try {
+                        const confirmed = await confirmHeldBooking(
+                          supabase,
+                          tenantId,
+                          timezone,
+                          detail.id,
+                        );
+                        setPendingBookings((prev) =>
+                          prev.filter((row) => row.id !== detail.id),
+                        );
+                        if (confirmed.dateKey === now.dateKey) {
+                          setBookings((prev) => {
+                            const without = prev.filter(
+                              (row) => row.id !== confirmed.id,
+                            );
+                            return [...without, confirmed].sort(
+                              (a, b) => a.startMin - b.startMin,
+                            );
+                          });
+                        }
+                        setDetail(null);
+                        flash(`Confirmed ${confirmed.clientName}`);
+                      } catch (err) {
+                        flash(
+                          err instanceof Error
+                            ? err.message
+                            : "Failed to confirm booking",
+                        );
+                      } finally {
+                        setConfirmingId(null);
+                      }
+                    })();
+                  }}
+                >
+                  {confirmingId === detail.id ? "Confirming…" : "Confirm booking"}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="sp-today-modal-btn is-outline"
+                    onClick={() => {
+                      setDetail(null);
+                      flash("Messaging soon");
+                    }}
+                  >
+                    Message
+                  </button>
+                  <button
+                    type="button"
+                    className="sp-today-modal-btn is-primary"
+                    onClick={() => {
+                      setDetail(null);
+                      flash("Check in soon");
+                    }}
+                  >
+                    Check in
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
       ) : null}
 
-      {toast && !sheetOpen ? (
+      {toast && !sheetOpen && !notifOpen ? (
         <div className="sp-toast" role="status">
           {toast}
         </div>

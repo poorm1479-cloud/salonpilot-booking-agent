@@ -1,5 +1,6 @@
 "use client";
 
+import { LayoutGrid, List } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import {
@@ -16,13 +17,12 @@ import {
   type PublicCreateBookingResult,
   type PublicService,
   type PublicSlot,
-} from "@/lib/public-book-api";
-import { SchemeIconToggle } from "@/components/theme/SchemeIconToggle";
+} from "@/lib/http/public-book";
 
 import "./book.css";
 
 type Step = "service" | "datetime" | "details" | "done";
-type Theme = "dark" | "light";
+type ServiceViewMode = "list" | "icons";
 
 type ChatMessage = {
   id: string;
@@ -99,6 +99,18 @@ function salonInitials(name: string): string {
     return parts[0]!.slice(0, 2).toUpperCase();
   }
   return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+}
+
+function serviceInitials(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return "?";
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length === 1) {
+    return words[0]!.slice(0, 2).toUpperCase();
+  }
+  return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
 }
 
 function formatDurationLabel(minutes: number): string {
@@ -394,7 +406,6 @@ function BookAiChat({
 }
 
 export function BookFlow({ page }: { page: PublicBookPage }) {
-  const [theme, setTheme] = useState<Theme>("light");
   const [step, setStep] = useState<Step>("service");
   const [service, setService] = useState<PublicService | null>(null);
   const [selectedDate, setSelectedDate] = useState(() =>
@@ -414,10 +425,12 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
     useState<PublicCreateBookingResult | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiHintHidden, setAiHintHidden] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const [openCategories, setOpenCategories] = useState<Set<string>>(() => {
     const first = page.services[0]?.category?.trim() || "General";
     return new Set([first]);
   });
+  const [serviceViewMode, setServiceViewMode] = useState<ServiceViewMode>("list");
 
   useEffect(() => {
     const root = document.documentElement;
@@ -431,6 +444,21 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
     const timer = window.setTimeout(() => setAiHintHidden(true), 6000);
     return () => window.clearTimeout(timer);
   }, []);
+
+  function showToast(message: string) {
+    setToast(message);
+    window.setTimeout(() => setToast(null), 2200);
+  }
+
+  function handleAiFabClick() {
+    if (!page.ai_assistant_enabled) {
+      showToast("This feature is not available on this booking page.");
+      setAiHintHidden(true);
+      return;
+    }
+    setAiOpen(true);
+    setAiHintHidden(true);
+  }
 
   const location = formatBookLocation(page.address);
   const dayOptions = useMemo(() => {
@@ -505,9 +533,6 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const noteParts = [notes.trim(), email.trim() ? `Email: ${email.trim()}` : ""]
-        .filter(Boolean)
-        .join("\n");
       const result = await createPublicBooking(page.slug, {
         service_id: service.id,
         date: selectedSlot.date,
@@ -515,7 +540,8 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
         customer_name: trimmedName,
         customer_phone: trimmedPhone,
         staff_id: selectedSlot.staff_id,
-        notes: noteParts || null,
+        customer_email: email.trim() || null,
+        notes: notes.trim() || null,
       });
       setConfirmation(result);
       setStep("done");
@@ -584,7 +610,7 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
   const nextDisabled =
     submitting ||
     (step === "service" && !service) ||
-    (step === "datetime" && !selectedSlot) ||
+    (step === "datetime" && (!selectedSlot || !selectedSlot.available)) ||
     (step === "details" &&
       (name.trim().length < 1 || phone.trim().length < 7));
 
@@ -598,15 +624,9 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
   const priceLabel = service ? formatServicePrice(service) : null;
 
   return (
-    <div className="bk-frame" data-theme={theme}>
+    <div className="bk-frame">
       <div className="bk-shell">
-        <div className="bk-top">
-          <SchemeIconToggle
-            className="bk-theme-toggle"
-            scheme={theme}
-            onToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-          />
-
+            <div className="bk-top">
           <header className="bk-header">
             <div className="bk-avatar" aria-hidden="true">
               {salonInitials(page.name)}
@@ -639,14 +659,48 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
               </div>
             </div>
           ) : null}
-        </div>
+            </div>
 
-        <div className="bk-scroll">
+            <div className="bk-scroll">
         {step === "service" ? (
           <section className="bk-panel" aria-labelledby="bk-services-title">
-            <h2 id="bk-services-title" className="visually-hidden">
-              Choose a service
-            </h2>
+            <div className="bk-services-toolbar">
+              <h2 id="bk-services-title" className="bk-services-heading">
+                Choose a service
+              </h2>
+              <div
+                className="bk-view-toggle"
+                role="group"
+                aria-label="Service view"
+              >
+                <button
+                  type="button"
+                  className={
+                    serviceViewMode === "list"
+                      ? "bk-view-toggle-btn bk-view-toggle-btn-active"
+                      : "bk-view-toggle-btn"
+                  }
+                  aria-label="List view"
+                  aria-pressed={serviceViewMode === "list"}
+                  onClick={() => setServiceViewMode("list")}
+                >
+                  <List size={16} strokeWidth={2} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className={
+                    serviceViewMode === "icons"
+                      ? "bk-view-toggle-btn bk-view-toggle-btn-active"
+                      : "bk-view-toggle-btn"
+                  }
+                  aria-label="Icon view"
+                  aria-pressed={serviceViewMode === "icons"}
+                  onClick={() => setServiceViewMode("icons")}
+                >
+                  <LayoutGrid size={16} strokeWidth={2} aria-hidden />
+                </button>
+              </div>
+            </div>
             <div className="bk-category-list">
               {serviceGroups.map((group) => {
                 const open = openCategories.has(group.category);
@@ -704,10 +758,62 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
                       </span>
                     </button>
                     {open ? (
-                      <ul id={panelId} className="bk-service-list">
+                      <ul
+                        id={panelId}
+                        className={
+                          serviceViewMode === "icons"
+                            ? "bk-service-grid"
+                            : "bk-service-list"
+                        }
+                      >
                         {group.services.map((item) => {
                           const price = formatServicePrice(item);
                           const selected = service?.id === item.id;
+                          if (serviceViewMode === "icons") {
+                            return (
+                              <li key={item.id}>
+                                <button
+                                  type="button"
+                                  className={
+                                    selected
+                                      ? "bk-service-card bk-service-card-selected"
+                                      : "bk-service-card"
+                                  }
+                                  aria-pressed={selected}
+                                  onClick={() => setService(item)}
+                                >
+                                  <span className="bk-service-card-media" aria-hidden="true">
+                                    {item.image_url ? (
+                                      /* eslint-disable-next-line @next/next/no-img-element */
+                                      <img src={item.image_url} alt="" />
+                                    ) : (
+                                      <span className="bk-service-card-fallback">
+                                        {serviceInitials(item.name)}
+                                      </span>
+                                    )}
+                                    {selected ? (
+                                      <span className="bk-service-card-check">
+                                        <svg viewBox="0 0 24 24">
+                                          <path d="M20 6L9 17l-5-5" />
+                                        </svg>
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <span className="bk-service-card-body">
+                                    <span className="bk-service-name">{item.name}</span>
+                                    <span className="bk-service-card-meta">
+                                      <span className="bk-service-duration">
+                                        {formatDurationLabel(item.duration_minutes)}
+                                      </span>
+                                      {price ? (
+                                        <span className="bk-service-price">{price}</span>
+                                      ) : null}
+                                    </span>
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          }
                           return (
                             <li key={item.id}>
                               <button
@@ -720,11 +826,32 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
                                 aria-pressed={selected}
                                 onClick={() => setService(item)}
                               >
-                                <span className="bk-service-check" aria-hidden="true">
-                                  <svg viewBox="0 0 24 24">
-                                    <path d="M20 6L9 17l-5-5" />
-                                  </svg>
-                                </span>
+                                {item.image_url ? (
+                                  <span
+                                    className={
+                                      selected
+                                        ? "bk-service-thumb bk-service-thumb-selected"
+                                        : "bk-service-thumb"
+                                    }
+                                    aria-hidden="true"
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img src={item.image_url} alt="" />
+                                    {selected ? (
+                                      <span className="bk-service-thumb-check">
+                                        <svg viewBox="0 0 24 24">
+                                          <path d="M20 6L9 17l-5-5" />
+                                        </svg>
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : (
+                                  <span className="bk-service-check" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24">
+                                      <path d="M20 6L9 17l-5-5" />
+                                    </svg>
+                                  </span>
+                                )}
                                 <span className="bk-service-info">
                                   <span className="bk-service-name">{item.name}</span>
                                   <span className="bk-service-duration">
@@ -778,19 +905,20 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
               })}
             </div>
 
-            <p className="bk-section-label">Available Times</p>
+            <p className="bk-section-label">Select Time</p>
             {slotsLoading ? (
               <p className="bk-muted">Loading times…</p>
             ) : slotsError ? (
               <p className="bk-error">{slotsError}</p>
             ) : slots.length === 0 ? (
-              <p className="bk-muted">No openings this day. Try another date.</p>
+              <p className="bk-muted">Closed this day. Try another date.</p>
             ) : (
               <div className="bk-time-grid">
                 {slots.map((slot) => {
                   const active =
                     selectedSlot?.time === slot.time &&
                     selectedSlot.date === slot.date;
+                  const unavailable = !slot.available;
                   return (
                     <button
                       key={`${slot.date}-${slot.time}-${slot.staff_id}`}
@@ -798,9 +926,18 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
                       className={
                         active
                           ? "bk-time-slot bk-time-slot-selected"
-                          : "bk-time-slot"
+                          : unavailable
+                            ? "bk-time-slot bk-time-slot-unavailable"
+                            : "bk-time-slot"
                       }
-                      onClick={() => setSelectedSlot(slot)}
+                      disabled={unavailable}
+                      aria-disabled={unavailable}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (!unavailable) {
+                          setSelectedSlot(slot);
+                        }
+                      }}
                     >
                       {formatSlotLabel(slot.time)}
                     </button>
@@ -905,15 +1042,34 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
         {step === "done" && confirmation ? (
           <section className="bk-panel" aria-live="polite">
             <div className="bk-confirm-wrap">
-              <div className="bk-confirm-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path d="M20 6L9 17l-5-5" />
-                </svg>
-              </div>
-              <h2 className="bk-confirm-title">You&apos;re booked!</h2>
-              <p className="bk-confirm-sub">
-                You&apos;re all set, {confirmation.customer_name}. See you soon!
-              </p>
+              {confirmation.status === "held" ? (
+                <>
+                  <div className="bk-confirm-icon is-pending" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 7v5l3 2" />
+                    </svg>
+                  </div>
+                  <h2 className="bk-confirm-title">Booking pending</h2>
+                  <p className="bk-confirm-sub">
+                    Your booking is being confirmed. We&apos;ll notify you once
+                    it&apos;s approved.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="bk-confirm-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <path d="M20 6L9 17l-5-5" />
+                    </svg>
+                  </div>
+                  <h2 className="bk-confirm-title">You&apos;re booked!</h2>
+                  <p className="bk-confirm-sub">
+                    You&apos;re all set, {confirmation.customer_name}. See you
+                    soon!
+                  </p>
+                </>
+              )}
             </div>
 
             <div className="bk-confirm-card">
@@ -972,24 +1128,30 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
             </div>
 
             <div className="bk-confirm-actions">
-              <a
-                className="bk-btn bk-btn-primary"
-                href={buildCalendarUrl({
-                  title: `${confirmation.service_name} at ${page.name}`,
-                  date: confirmation.date,
-                  time: confirmation.time,
-                  durationMinutes: service?.duration_minutes ?? 60,
-                  location: page.address,
-                  details: `Booking with ${page.name}`,
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                📅 Add to Calendar
-              </a>
+              {confirmation.status !== "held" ? (
+                <a
+                  className="bk-btn bk-btn-primary"
+                  href={buildCalendarUrl({
+                    title: `${confirmation.service_name} at ${page.name}`,
+                    date: confirmation.date,
+                    time: confirmation.time,
+                    durationMinutes: service?.duration_minutes ?? 60,
+                    location: page.address,
+                    details: `Booking with ${page.name}`,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  📅 Add to Calendar
+                </a>
+              ) : null}
               <button
                 type="button"
-                className="bk-btn bk-btn-outline"
+                className={
+                  confirmation.status === "held"
+                    ? "bk-btn bk-btn-primary"
+                    : "bk-btn bk-btn-outline"
+                }
                 onClick={resetBooking}
               >
                 Book Another Appointment
@@ -998,13 +1160,13 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
           </section>
         ) : null}
 
-        <p className="bk-powered">
-          Powered by <b>SalonPilot</b>
-        </p>
-        </div>
+            <p className="bk-powered">
+              Powered by <b>SalonPilot</b>
+            </p>
+            </div>
 
-        {step !== "done" ? (
-          <div className="bk-nav">
+            {step !== "done" ? (
+              <div className="bk-nav">
             {step !== "service" ? (
               <button
                 type="button"
@@ -1022,43 +1184,48 @@ export function BookFlow({ page }: { page: PublicBookPage }) {
             >
               {nextLabel}
             </button>
-          </div>
-        ) : null}
-      </div>
+              </div>
+            ) : null}
 
-      {step !== "done" ? (
-        <>
-          <div
-            className={
-              aiHintHidden || aiOpen
-                ? "bk-ai-hint bk-ai-hint-hidden"
-                : "bk-ai-hint"
-            }
-          >
-            Need help choosing? Ask me anything 👋
-          </div>
-          <button
-            type="button"
-            className="bk-ai-fab"
-            onClick={() => {
-              setAiOpen(true);
-              setAiHintHidden(true);
-            }}
-            aria-label="Open booking assistant"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 3l1.9 4.9L19 9.8l-4.9 1.9L12 17l-1.9-5.3-4.9-1.9 4.9-1.9L12 3z" />
-              <path d="M19 3l.7 1.8L21.5 5.5l-1.8.7L19 8l-.7-1.8-1.8-.7 1.8-.7L19 3z" />
-            </svg>
-          </button>
-        </>
-      ) : null}
+            {step !== "done" ? (
+              <>
+                {page.ai_assistant_enabled ? (
+                  <div
+                    className={
+                      aiHintHidden || aiOpen
+                        ? "bk-ai-hint bk-ai-hint-hidden"
+                        : "bk-ai-hint"
+                    }
+                  >
+                    Need help choosing? Ask me anything 👋
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  className="bk-ai-fab"
+                  onClick={handleAiFabClick}
+                  aria-label="Open booking assistant"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 3l1.9 4.9L19 9.8l-4.9 1.9L12 17l-1.9-5.3-4.9-1.9 4.9-1.9L12 3z" />
+                    <path d="M19 3l.7 1.8L21.5 5.5l-1.8.7L19 8l-.7-1.8-1.8-.7 1.8-.7L19 3z" />
+                  </svg>
+                </button>
+              </>
+            ) : null}
+      </div>
 
       <BookAiChat
         page={page}
         open={aiOpen}
         onClose={() => setAiOpen(false)}
       />
+
+      {toast ? (
+        <div className="bk-toast" role="status">
+          {toast}
+        </div>
+      ) : null}
     </div>
   );
 }

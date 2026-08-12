@@ -1,3 +1,4 @@
+/** Browser Supabase client (anon key + user JWT). Operator UI data path. */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 let cachedClient: SupabaseClient | null | undefined;

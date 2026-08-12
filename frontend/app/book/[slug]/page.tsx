@@ -6,7 +6,7 @@ import "@/components/book/book.css";
 import {
   fetchPublicBookPage,
   PublicBookApiError,
-} from "@/lib/public-book-api";
+} from "@/lib/http/public-book";
 
 type PageProps = {
   params: Promise<{ slug: string }>;

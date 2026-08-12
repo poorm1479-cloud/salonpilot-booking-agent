@@ -15,7 +15,7 @@ import {
   formatClock,
   minutesToTimeInputValue,
   parseTimeInputToMin,
-} from "@/lib/bookings-api";
+} from "@/lib/supabase/bookings";
 
 type SheetTimePickerProps = {
   label: string;

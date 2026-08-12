@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { ClientFormInput, ClientTag } from "@/lib/clients-api";
+import { ClientStatusPicker } from "@/components/dashboard/clients/ClientStatusPicker";
+import type { ClientFormInput, ClientTag } from "@/lib/supabase/clients";
+import { isOptionalEmailValid, tagsFromPrimaryStatus } from "@/lib/supabase/clients";
 
 type ClientAddSheetProps = {
   open: boolean;
@@ -11,12 +13,6 @@ type ClientAddSheetProps = {
   onClose: () => void;
   onSubmit: (input: ClientFormInput) => void | Promise<void>;
 };
-
-const TAG_OPTIONS: { id: ClientTag; label: string }[] = [
-  { id: "vip", label: "VIP" },
-  { id: "new", label: "New" },
-  { id: "regular", label: "Regular" },
-];
 
 export function ClientAddSheet({
   open,
@@ -31,7 +27,7 @@ export function ClientAddSheet({
   const [phone, setPhone] = useState("+1 ");
   const [email, setEmail] = useState("");
   const [birthday, setBirthday] = useState("");
-  const [tags, setTags] = useState<ClientTag[]>([]);
+  const [status, setStatus] = useState<ClientTag | null>(null);
   const [memo, setMemo] = useState("");
 
   useEffect(() => {
@@ -42,7 +38,7 @@ export function ClientAddSheet({
     setPhone("+1 ");
     setEmail("");
     setBirthday("");
-    setTags([]);
+    setStatus(null);
     setMemo("");
     const frame = window.requestAnimationFrame(() => {
       nameRef.current?.focus();
@@ -65,12 +61,6 @@ export function ClientAddSheet({
 
   if (!open) {
     return null;
-  }
-
-  function toggleTag(tag: ClientTag) {
-    setTags((prev) =>
-      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag],
-    );
   }
 
   return (
@@ -115,7 +105,7 @@ export function ClientAddSheet({
               phone: phone.trim(),
               email: email.trim(),
               birthday: birthday.trim(),
-              tags,
+              tags: tagsFromPrimaryStatus(status),
               preferences,
               memo: notes,
             });
@@ -156,6 +146,7 @@ export function ClientAddSheet({
               name="email"
               type="email"
               autoComplete="email"
+              inputMode="email"
               placeholder="email@example.com"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
@@ -174,26 +165,11 @@ export function ClientAddSheet({
             />
           </label>
 
-          <div className="sp-field">
-            <span>Tags</span>
-            <div className="sp-tag-select">
-              {TAG_OPTIONS.map((tag) => (
-                <button
-                  key={tag.id}
-                  type="button"
-                  className={
-                    tags.includes(tag.id)
-                      ? "sp-tag-option is-selected"
-                      : "sp-tag-option"
-                  }
-                  disabled={saving}
-                  onClick={() => toggleTag(tag.id)}
-                >
-                  {tag.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ClientStatusPicker
+            value={status}
+            onChange={setStatus}
+            disabled={saving}
+          />
 
           <label className="sp-field">
             <span>Preferences / Notes</span>
@@ -224,7 +200,8 @@ export function ClientAddSheet({
               disabled={
                 saving ||
                 !name.trim() ||
-                phone.replace(/\D/g, "").replace(/^1/, "").length < 10
+                phone.replace(/\D/g, "").replace(/^1/, "").length < 10 ||
+                !isOptionalEmailValid(email)
               }
             >
               {saving ? "Saving…" : "Save Client"}

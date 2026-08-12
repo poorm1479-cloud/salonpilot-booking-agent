@@ -13,8 +13,8 @@ import { DecisionViewer } from "@/components/DecisionViewer";
 import { IntentViewer } from "@/components/IntentViewer";
 import { PerformanceViewer } from "@/components/PerformanceViewer";
 import { StateViewer } from "@/components/StateViewer";
-import { createSession, DebugApiError, sendDebugTurn } from "@/lib/api";
-import { getSupabase } from "@/lib/supabase";
+import { createSession, DebugApiError, sendDebugTurn } from "@/lib/http/debug";
+import { getSupabase } from "@/lib/supabase/client";
 import {
   clearStoredTenantId,
   getStoredTenantId,

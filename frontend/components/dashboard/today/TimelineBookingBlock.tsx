@@ -1,7 +1,7 @@
 "use client";
 
-import type { CalendarBooking } from "@/lib/bookings-api";
-import { formatClock, formatTimeRange } from "@/lib/bookings-api";
+import type { CalendarBooking } from "@/lib/supabase/bookings";
+import { formatTimeRange24 } from "@/lib/supabase/bookings";
 
 type TimelineBookingBlockProps = {
   booking: CalendarBooking;
@@ -16,8 +16,7 @@ export function TimelineBookingBlock({
   height,
   onClick,
 }: TimelineBookingBlockProps) {
-  const showService = height > 44;
-  const showTime = height > 60;
+  const showTime = height > 32;
   const held = booking.status === "held";
 
   return (
@@ -30,19 +29,12 @@ export function TimelineBookingBlock({
         onClick?.(booking);
       }}
     >
-      <span className="sp-timeline-booking-name">{booking.clientName}</span>
-      {showService ? (
-        <span className="sp-timeline-booking-service">
-          {booking.serviceName}
-        </span>
-      ) : null}
+      <span className="sp-timeline-booking-name">
+        {booking.clientName} · {booking.serviceName}
+      </span>
       {showTime ? (
         <span className="sp-timeline-booking-time">
-          {formatTimeRange(booking.startMin, booking.endMin)}
-        </span>
-      ) : height > 36 ? (
-        <span className="sp-timeline-booking-time">
-          {formatClock(booking.startMin)}
+          {formatTimeRange24(booking.startMin, booking.endMin)}
         </span>
       ) : null}
     </button>

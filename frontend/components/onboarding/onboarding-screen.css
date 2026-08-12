@@ -7,21 +7,9 @@ body:has(.ob-root) {
 }
 
 .ob-root {
-  --ob-bg: #0e1621;
-  --ob-text: #ffffff;
-  --ob-sub: #8b9baa;
-  --ob-accent: #2aabee;
-  --ob-input-bg: #1b2836;
-  --ob-input-border: #2a3544;
-  --ob-input-focus: #2aabee;
-  --ob-card-bg: #1b2836;
-  --ob-dot-inactive: #2a3544;
-  --ob-danger: #ff3b30;
-  --ob-success: #34c759;
-
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: var(--ob-bg);
-  color: var(--ob-text);
+  font-family: var(--font-sans), sans-serif;
+  background: var(--brand-bg);
+  color: var(--brand-text);
   height: 100svh;
   max-height: 100svh;
   overflow: hidden;
@@ -31,17 +19,6 @@ body:has(.ob-root) {
   position: relative;
 }
 
-.ob-root[data-theme="light"] {
-  --ob-bg: #ffffff;
-  --ob-text: #1b2836;
-  --ob-sub: #6b7b8a;
-  --ob-accent: #2aabee;
-  --ob-input-bg: #f4f6f8;
-  --ob-input-border: #d0d8e0;
-  --ob-input-focus: #2aabee;
-  --ob-card-bg: #f4f6f8;
-  --ob-dot-inactive: #d0d8e0;
-}
 
 .ob-root *,
 .ob-root *::before,
@@ -56,6 +33,23 @@ body:has(.ob-root) {
   z-index: 200;
 }
 
+.ob-layout {
+  height: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ob-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .ob-screen {
   display: flex;
   flex-direction: column;
@@ -64,8 +58,30 @@ body:has(.ob-root) {
   overflow: hidden;
   padding: 60px 24px 0;
   max-width: 420px;
+  width: 100%;
   margin: 0 auto;
   animation: ob-fadeIn 0.3s ease;
+}
+
+@media (min-width: 900px) {
+  .ob-layout {
+    display: grid;
+    grid-template-columns: minmax(300px, 1.05fr) minmax(420px, 1fr);
+  }
+
+  .ob-main {
+    background: var(--brand-bg);
+  }
+
+  .ob-screen {
+    padding: 40px 40px 0;
+    max-width: 480px;
+  }
+
+  .ob-theme-toggle {
+    top: 16px;
+    right: 16px;
+  }
 }
 
 .ob-screen-scroll {
@@ -99,7 +115,7 @@ body:has(.ob-root) {
 .ob-back {
   background: none;
   border: none;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   font-size: 22px;
   cursor: pointer;
   padding: 4px;
@@ -108,7 +124,7 @@ body:has(.ob-root) {
 }
 
 .ob-back:hover {
-  color: var(--ob-text);
+  color: var(--brand-text);
 }
 
 .ob-back:disabled {
@@ -125,23 +141,23 @@ body:has(.ob-root) {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ob-dot-inactive);
+  background: var(--brand-border);
   transition: background 0.3s, transform 0.3s;
 }
 
 .ob-step-dot.is-active {
-  background: var(--ob-accent);
+  background: var(--brand-accent);
   transform: scale(1.2);
 }
 
 .ob-step-dot.is-done {
-  background: var(--ob-success);
+  background: var(--brand-success);
 }
 
 .ob-skip {
   background: none;
   border: none;
-  color: var(--ob-accent);
+  color: var(--brand-accent);
   font-size: 14px;
   cursor: pointer;
   font-weight: 500;
@@ -163,12 +179,12 @@ body:has(.ob-root) {
   font-size: 22px;
   font-weight: 600;
   margin: 24px 0 6px;
-  color: var(--ob-text);
+  color: var(--brand-text);
 }
 
 .ob-sub {
   font-size: 14px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   margin-bottom: 28px;
   line-height: 1.5;
 }
@@ -190,19 +206,20 @@ body:has(.ob-root) {
 .ob-form-group label {
   display: block;
   font-size: 13px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   margin-bottom: 6px;
   font-weight: 500;
 }
 
 .ob-form-group input,
+.ob-form-group select,
 .ob-input {
   width: 100%;
   padding: 14px 16px;
   border-radius: 12px;
-  border: 1.5px solid var(--ob-input-border);
-  background: var(--ob-input-bg);
-  color: var(--ob-text);
+  border: 1.5px solid var(--brand-border);
+  background: var(--brand-surface);
+  color: var(--brand-text);
   font-size: 15px;
   outline: none;
   transition: border-color 0.2s;
@@ -210,19 +227,32 @@ body:has(.ob-root) {
 }
 
 .ob-form-group input:focus,
+.ob-form-group select:focus,
 .ob-input:focus {
-  border-color: var(--ob-input-focus);
+  border-color: var(--brand-accent);
 }
 
 .ob-form-group input::placeholder,
 .ob-input::placeholder {
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   opacity: 0.6;
 }
 
 .ob-form-group input:disabled,
+.ob-form-group select:disabled,
 .ob-input:disabled {
   opacity: 0.6;
+}
+
+.ob-field-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--brand-muted);
+}
+
+.ob-field-error-inline {
+  margin: 6px 0 0;
 }
 
 .ob-btn-primary {
@@ -230,8 +260,8 @@ body:has(.ob-root) {
   padding: 16px;
   border-radius: 28px;
   border: none;
-  background: var(--ob-accent);
-  color: #fff;
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
   font-size: 16px;
   font-weight: 600;
   cursor: pointer;
@@ -254,8 +284,8 @@ body:has(.ob-root) {
   padding: 16px;
   border-radius: 28px;
   border: none;
-  background: var(--ob-card-bg);
-  color: var(--ob-text);
+  background: var(--brand-surface);
+  color: var(--brand-text);
   font-size: 16px;
   font-weight: 600;
   cursor: pointer;
@@ -275,7 +305,7 @@ body:has(.ob-root) {
 .ob-btn-text {
   background: none;
   border: none;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   font-size: 14px;
   cursor: pointer;
   padding: 12px;
@@ -283,7 +313,7 @@ body:has(.ob-root) {
 }
 
 .ob-btn-text:hover {
-  color: var(--ob-text);
+  color: var(--brand-text);
 }
 
 .ob-btn-text:disabled {
@@ -300,15 +330,15 @@ body:has(.ob-root) {
 }
 
 .ob-msg-error {
-  background: color-mix(in srgb, var(--ob-danger) 14%, transparent);
-  color: var(--ob-danger);
-  border: 1px solid color-mix(in srgb, var(--ob-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--brand-danger) 14%, transparent);
+  color: var(--brand-danger);
+  border: 1px solid color-mix(in srgb, var(--brand-danger) 35%, transparent);
 }
 
 .ob-msg-info {
-  background: color-mix(in srgb, var(--ob-success) 14%, transparent);
-  color: var(--ob-success);
-  border: 1px solid color-mix(in srgb, var(--ob-success) 35%, transparent);
+  background: color-mix(in srgb, var(--brand-success) 14%, transparent);
+  color: var(--brand-success);
+  border: 1px solid color-mix(in srgb, var(--brand-success) 35%, transparent);
 }
 
 .ob-hint {
@@ -317,17 +347,17 @@ body:has(.ob-root) {
   gap: 10px;
   padding: 12px 14px;
   border-radius: 12px;
-  background: var(--ob-input-bg);
-  border: 1.5px solid var(--ob-input-border);
+  background: var(--brand-surface);
+  border: 1.5px solid var(--brand-border);
   font-size: 13px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   line-height: 1.45;
   margin-top: 12px;
 }
 
 .ob-hint.is-ok {
-  color: var(--ob-success);
-  border-color: color-mix(in srgb, var(--ob-success) 40%, var(--ob-input-border));
+  color: var(--brand-success);
+  border-color: color-mix(in srgb, var(--brand-success) 40%, var(--brand-border));
 }
 
 /* Loading */
@@ -343,8 +373,8 @@ body:has(.ob-root) {
 .ob-spinner {
   width: 56px;
   height: 56px;
-  border: 3px solid var(--ob-input-border);
-  border-top-color: var(--ob-accent);
+  border: 3px solid var(--brand-border);
+  border-top-color: var(--brand-accent);
   border-radius: 50%;
   animation: ob-spin 0.8s linear infinite;
   margin-bottom: 24px;
@@ -364,7 +394,7 @@ body:has(.ob-root) {
 
 .ob-loading-sub {
   font-size: 13px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
 }
 
 .ob-loading-steps {
@@ -380,23 +410,23 @@ body:has(.ob-root) {
   gap: 10px;
   padding: 8px 0;
   font-size: 14px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   transition: color 0.3s;
 }
 
 .ob-loading-step.is-active {
-  color: var(--ob-text);
+  color: var(--brand-text);
 }
 
 .ob-loading-step.is-done {
-  color: var(--ob-success);
+  color: var(--brand-success);
 }
 
 .ob-loading-step-icon {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  border: 1.5px solid var(--ob-input-border);
+  border: 1.5px solid var(--brand-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -406,14 +436,14 @@ body:has(.ob-root) {
 }
 
 .ob-loading-step.is-active .ob-loading-step-icon {
-  border-color: var(--ob-accent);
-  color: var(--ob-accent);
+  border-color: var(--brand-accent);
+  color: var(--brand-accent);
 }
 
 .ob-loading-step.is-done .ob-loading-step-icon {
-  border-color: var(--ob-success);
-  background: var(--ob-success);
-  color: #fff;
+  border-color: var(--brand-success);
+  background: var(--brand-success);
+  color: var(--brand-on-accent);
 }
 
 /* Done */
@@ -430,7 +460,7 @@ body:has(.ob-root) {
   width: 80px;
   height: 80px;
   border-radius: 50%;
-  background: var(--ob-success);
+  background: var(--brand-success);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -460,18 +490,18 @@ body:has(.ob-root) {
 
 .ob-done-sub {
   font-size: 14px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   line-height: 1.5;
   margin-bottom: 40px;
 }
 
 .ob-url-preview {
-  background: var(--ob-input-bg);
-  border: 1.5px solid var(--ob-input-border);
+  background: var(--brand-surface);
+  border: 1.5px solid var(--brand-border);
   border-radius: 12px;
   padding: 14px 18px;
   font-size: 14px;
-  color: var(--ob-accent);
+  color: var(--brand-accent);
   margin-bottom: 32px;
   word-break: break-all;
   width: 100%;
@@ -490,9 +520,9 @@ body:has(.ob-root) {
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
-  background: var(--ob-input-bg);
+  background: var(--brand-surface);
   border-radius: 12px;
-  border: 1.5px solid var(--ob-input-border);
+  border: 1.5px solid var(--brand-border);
 }
 
 .ob-root .onboarding-hours-day {
@@ -500,7 +530,7 @@ body:has(.ob-root) {
   font-size: 14px;
   font-weight: 500;
   flex-shrink: 0;
-  color: var(--ob-text);
+  color: var(--brand-text);
 }
 
 .ob-root .onboarding-hours-times {
@@ -516,16 +546,16 @@ body:has(.ob-root) {
   min-width: 0;
   padding: 6px 8px;
   border-radius: 8px;
-  border: 1px solid var(--ob-input-border);
-  background: var(--ob-bg);
-  color: var(--ob-text);
+  border: 1px solid var(--brand-border);
+  background: var(--brand-bg);
+  color: var(--brand-text);
   font-size: 13px;
   font-family: inherit;
 }
 
 .ob-root .onboarding-hours-sep,
 .ob-root .onboarding-hours-closed-label {
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   font-size: 12px;
 }
 
@@ -536,14 +566,14 @@ body:has(.ob-root) {
   flex-shrink: 0;
   border-radius: 22px;
   border: none;
-  background: var(--ob-input-border);
+  background: var(--brand-border);
   cursor: pointer;
   padding: 0;
   transition: background 0.2s;
 }
 
 .ob-root .onboarding-switch.is-on {
-  background: var(--ob-accent);
+  background: var(--brand-accent);
 }
 
 .ob-root .onboarding-switch-knob {
@@ -571,9 +601,9 @@ body:has(.ob-root) {
   padding: 12px 14px;
   border-radius: 12px;
   margin-bottom: 16px;
-  background: color-mix(in srgb, var(--ob-danger) 14%, transparent);
-  color: var(--ob-danger);
-  border: 1px solid color-mix(in srgb, var(--ob-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--brand-danger) 14%, transparent);
+  color: var(--brand-danger);
+  border: 1px solid color-mix(in srgb, var(--brand-danger) 35%, transparent);
 }
 
 .ob-root .onboarding-category-list {
@@ -590,15 +620,74 @@ body:has(.ob-root) {
 
 .ob-root .onboarding-category-header {
   margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ob-root .onboarding-category-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--brand-accent);
+}
+
+.ob-root .onboarding-category-swatch.is-accent {
+  background: var(--brand-accent);
+}
+
+.ob-root .onboarding-category-swatch.is-ink {
+  background: var(--brand-primary);
+}
+
+.ob-root .onboarding-category-swatch.is-coral {
+  background: #c45c4a;
+}
+
+.ob-root .onboarding-category-swatch.is-teal {
+  background: #2f7d72;
+}
+
+.ob-root .onboarding-category-swatch.is-amber {
+  background: #b07a28;
+}
+
+.ob-root .onboarding-category-swatch.is-sky {
+  background: #3d6f99;
+}
+
+.ob-root .onboarding-category-swatch.is-rose {
+  background: #d65a7a;
+}
+
+.ob-root .onboarding-category-swatch.is-violet {
+  background: #7e5cad;
+}
+
+.ob-root .onboarding-category-swatch.is-mint {
+  background: #4a9b8e;
+}
+
+.ob-root .onboarding-category-swatch.is-plum {
+  background: #9b4d7a;
+}
+
+.ob-root .onboarding-category-swatch.is-slate {
+  background: #6b7280;
+}
+
+.ob-root .onboarding-category-swatch.is-berry {
+  background: #b83d5e;
 }
 
 .ob-root .onboarding-category-title-input {
   width: 100%;
   padding: 8px 0;
   border: none;
-  border-bottom: 1.5px solid var(--ob-input-border);
+  border-bottom: 1.5px solid var(--brand-border);
   background: transparent;
-  color: var(--ob-text);
+  color: var(--brand-text);
   font-size: 15px;
   font-weight: 600;
   font-family: inherit;
@@ -607,14 +696,14 @@ body:has(.ob-root) {
 }
 
 .ob-root .onboarding-category-title-input:focus {
-  border-bottom-color: var(--ob-accent);
+  border-bottom-color: var(--brand-accent);
 }
 
 .ob-root .onboarding-table-wrap {
   overflow-x: auto;
   border-radius: 12px;
-  border: 1.5px solid var(--ob-input-border);
-  background: var(--ob-input-bg);
+  border: 1.5px solid var(--brand-border);
+  background: var(--brand-surface);
 }
 
 .ob-root .onboarding-service-table {
@@ -626,14 +715,14 @@ body:has(.ob-root) {
 .ob-root .onboarding-service-table th {
   text-align: left;
   padding: 10px 8px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   font-weight: 500;
-  border-bottom: 1px solid var(--ob-input-border);
+  border-bottom: 1px solid var(--brand-border);
 }
 
 .ob-root .onboarding-service-table td {
   padding: 8px;
-  border-bottom: 1px solid var(--ob-input-border);
+  border-bottom: 1px solid var(--brand-border);
   vertical-align: middle;
 }
 
@@ -643,10 +732,10 @@ body:has(.ob-root) {
 
 .ob-root .onboarding-table-input,
 .ob-root .onboarding-affix-input {
-  background: var(--ob-bg);
-  border: 1px solid var(--ob-input-border);
+  background: var(--brand-bg);
+  border: 1px solid var(--brand-border);
   border-radius: 8px;
-  color: var(--ob-text);
+  color: var(--brand-text);
 }
 
 .ob-root .onboarding-table-input {
@@ -662,14 +751,14 @@ body:has(.ob-root) {
   align-items: center;
   gap: 4px;
   padding: 6px 8px;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
 }
 
 .ob-root .onboarding-affix-input input {
   width: 100%;
   border: none;
   background: transparent;
-  color: var(--ob-text);
+  color: var(--brand-text);
   font-size: 13px;
   font-family: inherit;
   outline: none;
@@ -679,7 +768,7 @@ body:has(.ob-root) {
 .ob-root .onboarding-icon-btn {
   background: none;
   border: none;
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   cursor: pointer;
   padding: 6px;
   border-radius: 8px;
@@ -687,11 +776,11 @@ body:has(.ob-root) {
 }
 
 .ob-root .onboarding-icon-btn:hover {
-  color: var(--ob-danger);
+  color: var(--brand-danger);
 }
 
 .ob-root .onboarding-icon-btn.is-confirm {
-  color: var(--ob-danger);
+  color: var(--brand-danger);
   background: rgba(255, 59, 48, 0.12);
   box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.35);
   animation: ob-confirm-pulse 1.1s ease infinite;
@@ -711,7 +800,7 @@ body:has(.ob-root) {
 .ob-root .auth-text-btn {
   background: none;
   border: none;
-  color: var(--ob-accent);
+  color: var(--brand-accent);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -730,9 +819,9 @@ body:has(.ob-root) {
   width: 100%;
   padding: 14px 16px;
   border-radius: 12px;
-  border: 1.5px solid var(--ob-input-border);
-  background: var(--ob-input-bg);
-  color: var(--ob-text);
+  border: 1.5px solid var(--brand-border);
+  background: var(--brand-surface);
+  color: var(--brand-text);
   font-size: 15px;
   outline: none;
   font-family: inherit;
@@ -742,9 +831,9 @@ body:has(.ob-root) {
   width: 100%;
   padding: 14px;
   border-radius: 12px;
-  border: 1.5px dashed var(--ob-input-border);
+  border: 1.5px dashed var(--brand-border);
   background: transparent;
-  color: var(--ob-accent);
+  color: var(--brand-accent);
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
@@ -752,18 +841,290 @@ body:has(.ob-root) {
 }
 
 .ob-root .onboarding-table-empty-state {
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   font-size: 14px;
   padding: 16px 0;
 }
 
 .ob-root .onboarding-service-no {
-  color: var(--ob-sub);
+  color: var(--brand-muted);
 }
 
 .ob-root .onboarding-category-remove-prompt {
-  color: var(--ob-sub);
+  color: var(--brand-muted);
   font-size: 12px;
+}
+
+.ob-root .onboarding-col-photo,
+.ob-root .onboarding-col-color,
+.sp-settings-editor-bridge .onboarding-col-photo,
+.sp-settings-editor-bridge .onboarding-col-color {
+  width: 52px;
+}
+
+.ob-root .onboarding-service-photo,
+.sp-settings-editor-bridge .onboarding-service-photo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ob-root .onboarding-service-photo-add,
+.ob-root .onboarding-service-photo-preview,
+.sp-settings-editor-bridge .onboarding-service-photo-add,
+.sp-settings-editor-bridge .onboarding-service-photo-preview {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.ob-root .onboarding-service-photo-add,
+.sp-settings-editor-bridge .onboarding-service-photo-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--brand-border);
+  background: color-mix(in srgb, var(--brand-muted) 8%, transparent);
+  color: var(--brand-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.ob-root .onboarding-service-photo-add:hover:not(:disabled),
+.sp-settings-editor-bridge .onboarding-service-photo-add:hover:not(:disabled) {
+  border-color: var(--brand-accent);
+  color: var(--brand-accent);
+}
+
+.ob-root .onboarding-service-photo-add:disabled,
+.sp-settings-editor-bridge .onboarding-service-photo-add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ob-root .onboarding-service-photo-preview,
+.sp-settings-editor-bridge .onboarding-service-photo-preview {
+  position: relative;
+  border: 1px solid var(--brand-border);
+}
+
+.ob-root .onboarding-service-photo-preview img,
+.sp-settings-editor-bridge .onboarding-service-photo-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ob-root .onboarding-service-photo-remove,
+.sp-settings-editor-bridge .onboarding-service-photo-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: var(--brand-text);
+  color: var(--brand-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ob-root .onboarding-service-photo-status,
+.sp-settings-editor-bridge .onboarding-service-photo-status {
+  position: absolute;
+  bottom: -2px;
+  font-size: 10px;
+  color: var(--brand-muted);
+}
+
+.ob-root .onboarding-service-photo-error,
+.sp-settings-editor-bridge .onboarding-service-photo-error {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #c45c4a;
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ob-root .onboarding-category-list,
+.sp-settings-editor-bridge .onboarding-category-list {
+  overflow: visible;
+}
+
+.ob-root .onboarding-category-block,
+.sp-settings-editor-bridge .onboarding-category-block {
+  overflow: visible;
+}
+
+.ob-root .onboarding-category-header,
+.sp-settings-editor-bridge .onboarding-category-header {
+  overflow: visible;
+  position: relative;
+  z-index: 1;
+}
+
+.ob-root .onboarding-tone-picker,
+.sp-settings-editor-bridge .onboarding-tone-picker {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.ob-root .onboarding-tone-picker.is-open,
+.sp-settings-editor-bridge .onboarding-tone-picker.is-open {
+  z-index: 40;
+}
+
+.ob-root .onboarding-tone-picker-btn,
+.ob-root .onboarding-tone-picker-option,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn,
+.sp-settings-editor-bridge .onboarding-tone-picker-option {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-accent,
+.ob-root .onboarding-tone-picker-option.is-accent,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-accent,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-accent {
+  background: var(--brand-accent);
+}
+
+.ob-root .onboarding-tone-picker-btn.is-ink,
+.ob-root .onboarding-tone-picker-option.is-ink,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-ink,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-ink {
+  background: var(--brand-primary);
+}
+
+.ob-root .onboarding-tone-picker-btn.is-coral,
+.ob-root .onboarding-tone-picker-option.is-coral,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-coral,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-coral {
+  background: #c45c4a;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-teal,
+.ob-root .onboarding-tone-picker-option.is-teal,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-teal,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-teal {
+  background: #2f7d72;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-amber,
+.ob-root .onboarding-tone-picker-option.is-amber,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-amber,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-amber {
+  background: #b07a28;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-sky,
+.ob-root .onboarding-tone-picker-option.is-sky,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-sky,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-sky {
+  background: #3d6f99;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-rose,
+.ob-root .onboarding-tone-picker-option.is-rose,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-rose,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-rose {
+  background: #d65a7a;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-violet,
+.ob-root .onboarding-tone-picker-option.is-violet,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-violet,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-violet {
+  background: #7e5cad;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-mint,
+.ob-root .onboarding-tone-picker-option.is-mint,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-mint,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-mint {
+  background: #4a9b8e;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-plum,
+.ob-root .onboarding-tone-picker-option.is-plum,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-plum,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-plum {
+  background: #9b4d7a;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-slate,
+.ob-root .onboarding-tone-picker-option.is-slate,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-slate,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-slate {
+  background: #6b7280;
+}
+
+.ob-root .onboarding-tone-picker-btn.is-berry,
+.ob-root .onboarding-tone-picker-option.is-berry,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn.is-berry,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-berry {
+  background: #b83d5e;
+}
+
+.ob-root .onboarding-tone-picker-btn,
+.sp-settings-editor-bridge .onboarding-tone-picker-btn {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-text) 12%, transparent);
+}
+
+.ob-root .onboarding-tone-picker-backdrop,
+.sp-settings-editor-bridge .onboarding-tone-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  border: none;
+  background: transparent;
+  cursor: default;
+  z-index: 20;
+}
+
+.ob-root .onboarding-tone-picker-menu,
+.sp-settings-editor-bridge .onboarding-tone-picker-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 41;
+  display: grid;
+  grid-template-columns: repeat(4, 22px);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--brand-border);
+  background: var(--brand-surface);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--brand-text) 12%, transparent);
+  width: max-content;
+}
+
+.ob-root .onboarding-tone-picker-option.is-selected,
+.sp-settings-editor-bridge .onboarding-tone-picker-option.is-selected {
+  border-color: var(--brand-text);
+  box-shadow: 0 0 0 2px var(--brand-surface);
 }
 
 .ob-actions {
@@ -772,7 +1133,7 @@ body:has(.ob-root) {
   bottom: 0;
   margin-top: 0;
   padding: 12px 0 max(24px, env(safe-area-inset-bottom));
-  background: var(--ob-bg);
+  background: var(--brand-bg);
   border-top: none;
   box-shadow: none;
   z-index: 5;
@@ -788,4 +1149,280 @@ body:has(.ob-root) {
 .ob-actions .ob-btn-primary,
 .ob-actions .ob-btn-secondary {
   margin-top: 0;
+}
+
+.ob-root .onboarding-service-photo-stack,
+.sp-settings-editor-bridge .onboarding-service-photo-stack {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+}
+
+.ob-root .onboarding-col-photo,
+.sp-settings-editor-bridge .onboarding-col-photo {
+  width: auto;
+  min-width: 120px;
+}
+
+.ob-root .onboarding-service-photo-compact .onboarding-service-photo-stack,
+.sp-settings-editor-bridge
+  .onboarding-service-photo-compact
+  .onboarding-service-photo-stack {
+  max-width: none;
+}
+
+.ob-root .onboarding-service-icon-grid,
+.sp-settings-editor-bridge .onboarding-service-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.ob-root .onboarding-service-icon-card,
+.sp-settings-editor-bridge .onboarding-service-icon-card {
+  display: flex;
+  flex-direction: column;
+  border: 1.5px solid var(--brand-border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--brand-surface);
+  min-width: 0;
+}
+
+.ob-root .onboarding-service-icon-card-media,
+.sp-settings-editor-bridge .onboarding-service-icon-card-media {
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--brand-muted) 10%, transparent);
+}
+
+.ob-root .onboarding-service-icon-cover,
+.ob-root .onboarding-service-icon-card-media > img,
+.sp-settings-editor-bridge .onboarding-service-icon-cover,
+.sp-settings-editor-bridge .onboarding-service-icon-card-media > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ob-root .onboarding-service-icon-card-placeholder,
+.sp-settings-editor-bridge .onboarding-service-icon-card-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand-muted);
+}
+
+.ob-root .onboarding-service-icon-card.is-accent,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-accent {
+  border-top: 3px solid var(--brand-accent);
+}
+
+.ob-root .onboarding-service-icon-card.is-ink,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-ink {
+  border-top: 3px solid var(--brand-primary);
+}
+
+.ob-root .onboarding-service-icon-card.is-coral,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-coral {
+  border-top: 3px solid #c45c4a;
+}
+
+.ob-root .onboarding-service-icon-card.is-teal,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-teal {
+  border-top: 3px solid #2f7d72;
+}
+
+.ob-root .onboarding-service-icon-card.is-amber,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-amber {
+  border-top: 3px solid #b07a28;
+}
+
+.ob-root .onboarding-service-icon-card.is-sky,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-sky {
+  border-top: 3px solid #3d6f99;
+}
+
+.ob-root .onboarding-service-icon-card.is-rose,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-rose {
+  border-top: 3px solid #d65a7a;
+}
+
+.ob-root .onboarding-service-icon-card.is-violet,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-violet {
+  border-top: 3px solid #7e5cad;
+}
+
+.ob-root .onboarding-service-icon-card.is-mint,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-mint {
+  border-top: 3px solid #4a9b8e;
+}
+
+.ob-root .onboarding-service-icon-card.is-plum,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-plum {
+  border-top: 3px solid #9b4d7a;
+}
+
+.ob-root .onboarding-service-icon-card.is-slate,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-slate {
+  border-top: 3px solid #6b7280;
+}
+
+.ob-root .onboarding-service-icon-card.is-berry,
+.sp-settings-editor-bridge .onboarding-service-icon-card.is-berry {
+  border-top: 3px solid #b83d5e;
+}
+
+.ob-root .onboarding-service-icon-photo-dots,
+.sp-settings-editor-bridge .onboarding-service-icon-photo-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 72px);
+  overflow: hidden;
+}
+
+.ob-root .onboarding-service-icon-photo-dot,
+.sp-settings-editor-bridge .onboarding-service-icon-photo-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--brand-surface) 55%, transparent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ob-root .onboarding-service-icon-photo-dot.is-active,
+.sp-settings-editor-bridge .onboarding-service-icon-photo-dot.is-active {
+  background: var(--brand-surface);
+}
+
+.ob-root .onboarding-service-icon-add-photo,
+.ob-root .onboarding-service-icon-remove-photo,
+.sp-settings-editor-bridge .onboarding-service-icon-add-photo,
+.sp-settings-editor-bridge .onboarding-service-icon-remove-photo {
+  position: absolute;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ob-root .onboarding-service-icon-add-photo,
+.sp-settings-editor-bridge .onboarding-service-icon-add-photo {
+  left: 8px;
+  bottom: 8px;
+  background: color-mix(in srgb, var(--brand-text) 72%, transparent);
+  color: var(--brand-surface);
+}
+
+.ob-root .onboarding-service-icon-add-photo:disabled,
+.sp-settings-editor-bridge .onboarding-service-icon-add-photo:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ob-root .onboarding-service-icon-remove-photo,
+.sp-settings-editor-bridge .onboarding-service-icon-remove-photo {
+  left: 8px;
+  top: 8px;
+  background: color-mix(in srgb, var(--brand-text) 72%, transparent);
+  color: var(--brand-surface);
+}
+
+.ob-root .onboarding-service-icon-photo-status,
+.sp-settings-editor-bridge .onboarding-service-icon-photo-status {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--brand-text) 28%, transparent);
+  color: var(--brand-surface);
+  font-size: 18px;
+}
+
+.ob-root .onboarding-service-icon-photo-error,
+.sp-settings-editor-bridge .onboarding-service-icon-photo-error {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #c45c4a;
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ob-root .onboarding-service-icon-remove,
+.sp-settings-editor-bridge .onboarding-service-icon-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--brand-text) 72%, transparent);
+  color: var(--brand-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ob-root .onboarding-service-icon-remove.is-confirm,
+.sp-settings-editor-bridge .onboarding-service-icon-remove.is-confirm {
+  background: var(--brand-danger);
+}
+
+.ob-root .onboarding-service-icon-card-body,
+.sp-settings-editor-bridge .onboarding-service-icon-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.ob-root .onboarding-service-icon-name,
+.sp-settings-editor-bridge .onboarding-service-icon-name {
+  font-weight: 600;
+}
+
+.ob-root .onboarding-service-icon-meta,
+.sp-settings-editor-bridge .onboarding-service-icon-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
 }

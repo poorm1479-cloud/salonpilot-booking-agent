@@ -46,6 +46,8 @@ from app.schemas.onboarding import EnrichOnboardingRequest, event_to_dict
 from app.schemas.services import (
     BulkReplaceServicesRequest,
     BulkReplaceServicesResponse,
+    GetBusinessHoursResponse,
+    ListTenantServicesResponse,
     ServiceOut,
     UpdateBusinessHoursRequest,
     UpdateBusinessHoursResponse,
@@ -631,6 +633,37 @@ def provision_phone_number(
     )
 
 
+@router.get(
+    "/tenants/{tenant_id}/services",
+    response_model=ListTenantServicesResponse,
+)
+def list_tenant_services(
+    tenant_id: str,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+) -> ListTenantServicesResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+
+    state = tenant_repository.get_tenant_provisioning_state(tenant_id)
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        )
+
+    rows = tenant_repository.list_services(tenant_id)
+    amenities = tenant_repository.get_amenities(tenant_id)
+    return ListTenantServicesResponse(
+        tenant_id=tenant_id,
+        services=[ServiceOut.model_validate(row) for row in rows],
+        amenities=amenities,
+    )
+
+
 @router.post(
     "/tenants/{tenant_id}/services/bulk",
     response_model=BulkReplaceServicesResponse,
@@ -683,6 +716,35 @@ def bulk_replace_services(
         services=[ServiceOut.model_validate(row) for row in rows],
         amenities=amenities,
         onboarding_completed_at=completed_at,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/business-hours",
+    response_model=GetBusinessHoursResponse,
+)
+def get_business_hours(
+    tenant_id: str,
+    auth_user_id: str = Depends(get_current_auth_user_id),
+    tenant_repository: TenantRepository = Depends(get_tenant_repository),
+) -> GetBusinessHoursResponse:
+    if not tenant_repository.is_tenant_member(auth_user_id, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this tenant",
+        )
+
+    try:
+        hours = tenant_repository.get_business_hours(tenant_id)
+    except TenantNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tenant not found",
+        ) from exc
+
+    return GetBusinessHoursResponse(
+        tenant_id=tenant_id,
+        business_hours=hours,
     )
 
 

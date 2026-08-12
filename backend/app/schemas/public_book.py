@@ -15,6 +15,9 @@ class PublicServiceOut(BaseModel):
     price_max: float | None = None
     price_unit: str | None = None
     category: str = "General"
+    tone: str | None = None
+    image_url: str | None = None
+    image_urls: list[str] | None = None
     requires_consultation: bool = False
 
 
@@ -26,6 +29,7 @@ class PublicBookPageResponse(BaseModel):
     business_hours: dict[str, Any] | None = None
     amenities: list[str] = Field(default_factory=list)
     services: list[PublicServiceOut] = Field(default_factory=list)
+    ai_assistant_enabled: bool = False
 
 
 class PublicSlotOut(BaseModel):
@@ -33,6 +37,7 @@ class PublicSlotOut(BaseModel):
     time: str
     staff_id: str
     staff_name: str
+    available: bool = True
 
 
 class PublicSlotsResponse(BaseModel):
@@ -46,6 +51,7 @@ class PublicCreateBookingRequest(BaseModel):
     customer_name: str = Field(..., min_length=1, max_length=120)
     customer_phone: str = Field(..., min_length=7, max_length=32)
     staff_id: str | None = None
+    customer_email: str | None = Field(default=None, max_length=254)
     notes: str | None = Field(default=None, max_length=500)
 
 

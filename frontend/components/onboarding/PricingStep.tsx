@@ -3,7 +3,7 @@
 import type { FormEvent } from "react";
 
 import { PRICING_PLANS } from "@/lib/pricing-plans";
-import type { SelectedPlan } from "@/lib/profile-api";
+import type { SelectedPlan } from "@/lib/supabase/profile";
 
 type PricingStepProps = {
   selected: SelectedPlan;

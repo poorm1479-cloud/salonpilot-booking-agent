@@ -37,9 +37,9 @@ export type ColorModeMeta = {
 export const THEMES: ThemeMeta[] = [
   {
     id: "signal-blue",
-    label: "Signal Blue",
-    description: "Clean & clear",
-    swatches: { primary: "#1B2836", accent: "#2AABEE", bg: "#0E1621" },
+    label: "Warm Terracotta",
+    description: "Soft & earthy",
+    swatches: { primary: "#C97B5A", accent: "#C97B5A", bg: "#FAF6F1" },
   },
   {
     id: "warm-luxury",

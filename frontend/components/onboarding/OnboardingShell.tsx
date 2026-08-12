@@ -1,28 +1,25 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { SchemeIconToggle } from "@/components/theme/SchemeIconToggle";
+import { BrandMoodAside } from "@/components/brand/BrandMoodAside";
 
 import "./onboarding-screen.css";
-
-type Theme = "dark" | "light";
 
 type OnboardingShellProps = {
   children: ReactNode;
 };
 
 export function OnboardingShell({ children }: OnboardingShellProps) {
-  const [theme, setTheme] = useState<Theme>("light");
-
   return (
-    <div className="ob-root" data-theme={theme}>
-      <SchemeIconToggle
-        className="ob-theme-toggle"
-        scheme={theme}
-        onToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-      />
-      {children}
+    <div className="ob-root">
+      <div className="ob-layout">
+        <BrandMoodAside
+          title="A few steps to go live"
+          body="Import your site or enter details by hand. Your public booking page follows."
+        />
+        <div className="ob-main">{children}</div>
+      </div>
     </div>
   );
 }

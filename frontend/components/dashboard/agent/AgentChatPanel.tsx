@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 
+import "./agent-chat.css";
+
 type ChatRole = "assistant" | "user";
 
 type ChatMessage = {

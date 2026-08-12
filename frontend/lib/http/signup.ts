@@ -1,3 +1,7 @@
+/**
+ * FastAPI tenant/onboarding HTTP client.
+ * Settings services/hours: read+write here (RPC + catalog cache invalidate).
+ */
 import type {
   EnrichProgressEvent,
   OnboardingEnrichmentResult,
@@ -6,6 +10,8 @@ import type {
 import type {
   BusinessHoursPayload,
   BulkReplaceServicesResponse,
+  GetBusinessHoursResponse,
+  ListTenantServicesResponse,
   ServiceCreate,
   UpdateBusinessHoursResponse,
 } from "@shared/services";
@@ -411,6 +417,54 @@ export async function updateBusinessHours(
   }
 
   return (await response.json()) as UpdateBusinessHoursResponse;
+}
+
+export async function getBusinessHours(
+  tenantId: string,
+  accessToken: string,
+): Promise<GetBusinessHoursResponse> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/tenants/${tenantId}/business-hours`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+  } catch {
+    throw new SignupApiError(
+      `Network error: could not reach the backend at ${API_BASE}`,
+    );
+  }
+
+  if (!response.ok) {
+    throw new SignupApiError(await parseErrorResponse(response), response.status);
+  }
+
+  return (await response.json()) as GetBusinessHoursResponse;
+}
+
+export async function listTenantServices(
+  tenantId: string,
+  accessToken: string,
+): Promise<ListTenantServicesResponse> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/tenants/${tenantId}/services`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+  } catch {
+    throw new SignupApiError(
+      `Network error: could not reach the backend at ${API_BASE}`,
+    );
+  }
+
+  if (!response.ok) {
+    throw new SignupApiError(await parseErrorResponse(response), response.status);
+  }
+
+  return (await response.json()) as ListTenantServicesResponse;
 }
 
 export async function bulkReplaceServices(

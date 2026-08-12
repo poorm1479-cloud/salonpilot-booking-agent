@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 
 import { BusinessHoursEditor } from "@/components/onboarding/BusinessHoursEditor";
@@ -25,7 +25,8 @@ import {
 import {
   ensureOnboardingTenant,
   updateTenantStudio,
-} from "@/lib/ensure-tenant";
+} from "@/lib/supabase/ensure-tenant";
+import { extractZipFromAddress } from "@/lib/address-timezone";
 import {
   defaultHours,
   hoursFromEnrichment,
@@ -46,7 +47,7 @@ import {
   saveSelectedPlanAndFinish,
   ProfileApiError,
   type Profile,
-} from "@/lib/profile-api";
+} from "@/lib/supabase/profile";
 import {
   bulkReplaceServices,
   enrichOnboardingStream,
@@ -55,8 +56,9 @@ import {
   updateBusinessHours,
   type EnrichProgressEvent,
   type OnboardingEnrichmentResult,
-} from "@/lib/signup-api";
-import { getSupabase } from "@/lib/supabase";
+} from "@/lib/http/signup";
+import { getSupabase } from "@/lib/supabase/client";
+import { uploadServiceImage } from "@/lib/supabase/service-images";
 
 type View =
   | "loading"
@@ -71,7 +73,7 @@ type View =
 type StudioAutofill = Partial<Record<keyof StudioDraft, boolean>>;
 
 function emptyStudio(): StudioDraft {
-  return { name: "", location: "", phone: "" };
+  return { name: "", location: "", phone: "", zipCode: "", timezone: "" };
 }
 
 function buildBookUrl(slug: string): string {
@@ -313,28 +315,33 @@ export default function OnboardingPage() {
     const places = result?.places_details;
     const profile = result?.salon_profile;
     const catalog = result?.service_catalog;
+    const location =
+      places?.formatted_address?.trim() ||
+      profile?.address?.trim() ||
+      catalog?.address?.trim() ||
+      "";
+    const zipCode = extractZipFromAddress(location) ?? "";
     const nextStudio: StudioDraft = {
       name:
         places?.name?.trim() ||
         profile?.business_name?.trim() ||
         catalog?.business_name?.trim() ||
         "",
-      location:
-        places?.formatted_address?.trim() ||
-        profile?.address?.trim() ||
-        catalog?.address?.trim() ||
-        "",
+      location,
       phone:
         places?.phone?.trim() ||
         profile?.phone?.trim() ||
         catalog?.phone?.trim() ||
         "",
+      zipCode,
+      timezone: "",
     };
     setStudio(nextStudio);
     setStudioAutofill({
       name: Boolean(nextStudio.name),
       location: Boolean(nextStudio.location),
       phone: Boolean(nextStudio.phone),
+      zipCode: Boolean(zipCode),
     });
 
     const items = catalog?.items ?? [];
@@ -444,8 +451,18 @@ export default function OnboardingPage() {
     }
     const name = studio.name.trim();
     const location = studio.location.trim();
+    const zipCode = studio.zipCode.trim();
+    const timezone = studio.timezone.trim();
     if (!name || !location) {
       setError("Studio name and location are required.");
+      return;
+    }
+    if (!zipCode) {
+      setError("Zip code is required.");
+      return;
+    }
+    if (!timezone) {
+      setError("Timezone is required.");
       return;
     }
 
@@ -456,6 +473,8 @@ export default function OnboardingPage() {
       await updateTenantStudio(supabase, id, {
         name,
         address: location,
+        zipCode,
+        timezone,
         phone: studio.phone,
       });
       if (name) {
@@ -576,6 +595,30 @@ export default function OnboardingPage() {
 
   const isBusy = busy || tenantBusy;
 
+  const handleUploadImage = useCallback(
+    async (file: File, serviceKey: string) => {
+      if (!supabase || !session) {
+        throw new Error("Upload is not available right now.");
+      }
+      let id = tenantId;
+      if (!id) {
+        setTenantBusy(true);
+        try {
+          id = await ensureOnboardingTenant(
+            supabase,
+            session.user.id,
+            session.access_token,
+          );
+          setTenantId(id);
+        } finally {
+          setTenantBusy(false);
+        }
+      }
+      return uploadServiceImage(supabase, id, serviceKey, file);
+    },
+    [supabase, session, tenantId],
+  );
+
   return (
     <OnboardingShell>
       {view === "loading" || view === "finishing" ? (
@@ -627,6 +670,10 @@ export default function OnboardingPage() {
                 prev.location && next.location === studio.location,
               ),
               phone: Boolean(prev.phone && next.phone === studio.phone),
+              zipCode: Boolean(prev.zipCode && next.zipCode === studio.zipCode),
+              timezone: Boolean(
+                prev.timezone && next.timezone === studio.timezone,
+              ),
             }));
             setStudio(next);
           }}
@@ -716,6 +763,7 @@ export default function OnboardingPage() {
                   void handleSaveServices();
                 }}
                 onBack={() => undefined}
+                onUploadImage={handleUploadImage}
               />
             </div>
             <div className="ob-actions ob-actions-row">

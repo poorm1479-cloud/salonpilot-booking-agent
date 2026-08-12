@@ -57,6 +57,7 @@ import {
   type EnrichProgressEvent,
   type OnboardingEnrichmentResult,
 } from "@/lib/http/signup";
+import { syncTenantBookSlugFromBrandName } from "@/lib/book-link-slug";
 import { getSupabase } from "@/lib/supabase/client";
 import { uploadServiceImage } from "@/lib/supabase/service-images";
 
@@ -565,8 +566,18 @@ export default function OnboardingPage() {
       setProfile(next);
 
       try {
-        const link = await getTenantBookLink(id, session.access_token);
-        setBookUrl(buildBookUrl(link.public_slug));
+        const businessName = studio.name.trim();
+        const syncedSlug = businessName
+          ? await syncTenantBookSlugFromBrandName(
+              id,
+              session.access_token,
+              businessName,
+            )
+          : null;
+        const publicSlug =
+          syncedSlug ??
+          (await getTenantBookLink(id, session.access_token)).public_slug;
+        setBookUrl(buildBookUrl(publicSlug));
       } catch {
         setBookUrl(null);
       }

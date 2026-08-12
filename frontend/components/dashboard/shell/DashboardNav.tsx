@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -41,7 +42,16 @@ export function DashboardNav({
   return (
     <nav className="sp-nav" aria-label="Main">
       <div className="sp-nav-brand" aria-hidden>
-        <div className="sp-nav-mark">SP</div>
+        <div className="sp-nav-mark">
+          <Image
+            src="/brand/icon-192.png"
+            alt=""
+            width={32}
+            height={32}
+            className="sp-nav-mark-img"
+            priority
+          />
+        </div>
         <span className="sp-nav-brand-name">SalonPilot</span>
       </div>
 

@@ -3,7 +3,6 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-import { BrandMoodAside } from "@/components/brand/BrandMoodAside";
 import { fetchMyProfile } from "@/lib/supabase/profile";
 import { getSupabase } from "@/lib/supabase/client";
 
@@ -149,18 +148,6 @@ function AuthScreenInner({ mode }: AuthScreenProps) {
   return (
     <div className="as-root">
       <div className="as-layout">
-        <BrandMoodAside
-          title={
-            isLogin
-              ? "Your salon, one calm desk"
-              : "Start managing your salon"
-          }
-          body={
-            isLogin
-              ? "Bookings, clients, and hours — ready when you are."
-              : "Set up your booking page in minutes. No clutter, just the workday."
-          }
-        />
         <div className="as-main">
           <AuthForm
             mode={mode}

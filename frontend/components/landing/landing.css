@@ -120,7 +120,7 @@ html:has(.lp-root) {
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  background: linear-gradient(135deg, var(--brand-accent), var(--brand-accent-700));
+  background: #000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -128,9 +128,11 @@ html:has(.lp-root) {
   flex-shrink: 0;
 }
 
-.lp-logo-mark .sp-brand-logo {
-  width: 18px;
-  height: 18px;
+.lp-logo-mark-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .lp-nav-links {
@@ -909,7 +911,7 @@ html:has(.lp-root) {
 .lp-pricing-card.is-featured {
   background: linear-gradient(180deg, var(--brand-surface), color-mix(in srgb, var(--brand-surface) 82%, var(--brand-bg)));
   border: 1px solid var(--brand-accent-border);
-  box-shadow: 0 30px 80px -30px rgba(42, 171, 238, 0.25);
+  box-shadow: 0 30px 80px -30px color-mix(in srgb, var(--brand-accent) 32%, transparent);
 }
 
 .lp-pricing-card.is-featured::before {
@@ -919,7 +921,11 @@ html:has(.lp-root) {
   left: -20%;
   width: 140%;
   height: 140%;
-  background: radial-gradient(circle, rgba(42, 171, 238, 0.1), transparent 60%);
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--brand-accent) 14%, transparent),
+    transparent 60%
+  );
   pointer-events: none;
 }
 
@@ -928,7 +934,7 @@ html:has(.lp-root) {
   font-size: 11px;
   font-weight: 600;
   color: var(--brand-accent);
-  background: rgba(42, 171, 238, 0.12);
+  background: color-mix(in srgb, var(--brand-accent) 14%, transparent);
   padding: 4px 11px;
   border-radius: 12px;
   margin-bottom: 16px;
@@ -939,7 +945,7 @@ html:has(.lp-root) {
 
 .lp-pricing-badge.is-premium {
   color: var(--brand-accent-700);
-  background: rgba(124, 111, 240, 0.14);
+  background: color-mix(in srgb, var(--brand-accent-700) 14%, transparent);
 }
 
 .lp-pricing-tier-name {

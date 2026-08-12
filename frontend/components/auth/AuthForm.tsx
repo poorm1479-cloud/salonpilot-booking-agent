@@ -1,11 +1,8 @@
 "use client";
 
-"use client";
-
+import Image from "next/image";
 import Link from "next/link";
 import type { FormEvent } from "react";
-
-import { BrandLogoIcon } from "@/components/brand/BrandLogoIcon";
 
 export type AuthMode = "login" | "signup";
 
@@ -87,7 +84,14 @@ export function AuthForm({
     <form className="as-screen" onSubmit={handleSubmit}>
       <div className="as-logo-area">
         <div className="as-logo-icon">
-          <BrandLogoIcon />
+          <Image
+            src="/brand/icon-192.png"
+            alt=""
+            width={56}
+            height={56}
+            className="as-logo-icon-img"
+            priority
+          />
         </div>
         <h1>{isLogin ? "Welcome back" : "Create your account"}</h1>
         <p>

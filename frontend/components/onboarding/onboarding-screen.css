@@ -38,16 +38,20 @@ body:has(.ob-root) {
   max-height: 100%;
   display: flex;
   flex-direction: column;
+  align-items: center;
   overflow: hidden;
+  background: var(--brand-bg);
 }
 
 .ob-main {
   flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  align-items: center;
 }
 
 .ob-screen {
@@ -64,15 +68,6 @@ body:has(.ob-root) {
 }
 
 @media (min-width: 900px) {
-  .ob-layout {
-    display: grid;
-    grid-template-columns: minmax(300px, 1.05fr) minmax(420px, 1fr);
-  }
-
-  .ob-main {
-    background: var(--brand-bg);
-  }
-
   .ob-screen {
     padding: 40px 40px 0;
     max-width: 480px;

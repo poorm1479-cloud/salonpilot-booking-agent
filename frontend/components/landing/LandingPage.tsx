@@ -1,9 +1,9 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { BrandLogoIcon } from "@/components/brand/BrandLogoIcon";
 import { ColorModeToggle } from "@/components/dashboard/shell/ColorModeToggle";
 import { PRICING_PLANS } from "@/lib/pricing-plans";
 
@@ -145,7 +145,14 @@ function PricingPlans() {
 function LogoMark() {
   return (
     <div className="lp-logo-mark" aria-hidden>
-      <BrandLogoIcon animated={false} />
+      <Image
+        src="/brand/icon-192.png"
+        alt=""
+        width={26}
+        height={26}
+        className="lp-logo-mark-img"
+        priority
+      />
     </div>
   );
 }

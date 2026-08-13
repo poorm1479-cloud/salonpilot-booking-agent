@@ -68,6 +68,7 @@ class _FakeTenantRepository:
         self.calls: list[dict[str, str]] = []
         self.members: set[tuple[str, str]] = {("user-abc", "tenant-test-1")}
         self.provisioning: dict[str, TenantProvisioningState] = {}
+        self.public_slugs: dict[str, str] = {}
         self.updated_phones: list[tuple[str, str]] = []
         self.released_phones: list[tuple[str, str]] = []
         self.phone_ops: list[tuple] = []
@@ -99,6 +100,15 @@ class _FakeTenantRepository:
         self, tenant_id: str
     ) -> TenantProvisioningState | None:
         return self.provisioning.get(tenant_id)
+
+    def get_tenant_book_link(self, tenant_id: str) -> tuple[str, str, str] | None:
+        state = self.provisioning.get(tenant_id)
+        if state is None:
+            return None
+        slug = self.public_slugs.get(tenant_id)
+        if not slug:
+            return None
+        return (tenant_id, state.name, slug)
 
     def release_twilio_phone_number(
         self, phone_number: str, except_tenant_id: str
@@ -682,6 +692,7 @@ def test_get_tenant_returns_null_phone_before_provisioning():
         "tenant_id": "tenant-get-1",
         "name": "Poll Salon",
         "twilio_phone_number": None,
+        "public_slug": None,
     }
 
 

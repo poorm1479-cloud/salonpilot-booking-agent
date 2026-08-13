@@ -100,7 +100,7 @@ def _normalize_phone(raw: str) -> str:
     if 8 <= len(digits) <= 15:
         return f"+{digits}"
     raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail="Enter a valid phone number",
     )
 
@@ -108,14 +108,14 @@ def _normalize_phone(raw: str) -> str:
 def _parse_date(value: str) -> date:
     if not _DATE_RE.match(value):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="date must be YYYY-MM-DD",
         )
     try:
         return date.fromisoformat(value)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid date",
         ) from exc
 
@@ -126,7 +126,7 @@ def _normalize_time(value: str) -> str:
         trimmed = f"0{trimmed}"
     if not _TIME_RE.match(trimmed):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="time must be HH:MM",
         )
     return trimmed
@@ -234,7 +234,7 @@ def _normalize_email(raw: str | None) -> str | None:
         return None
     if "@" not in value or "." not in value.split("@")[-1] or len(value) > 254:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Enter a valid email address",
         )
     return value
@@ -258,7 +258,7 @@ def create_public_booking(
     customer_name = body.customer_name.strip()
     if not customer_name:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Name is required",
         )
     phone = _normalize_phone(body.customer_phone)

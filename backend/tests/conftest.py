@@ -73,6 +73,7 @@ def booking_tenant(supabase_client: Client) -> Generator[dict[str, str], None, N
                 {
                     "name": f"pytest-tenant-{suffix}",
                     "timezone": "America/Los_Angeles",
+                    "public_slug": f"t{suffix}",
                 }
             )
             .execute()

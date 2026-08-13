@@ -215,7 +215,7 @@ def search_places_endpoint(
 ) -> SearchPlacesResponse:
     if len(query.strip()) < 3:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="query must be at least 3 characters",
         )
 
@@ -276,7 +276,7 @@ def resolve_timezone_for_zip(
         timezone = resolve_timezone_from_zip(zip_code, country=country)
     except TimezoneResolutionError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     return ResolveTimezoneResponse(timezone=timezone)
@@ -306,7 +306,7 @@ def create_tenant(
             place = fetch_place_details(request.place_id)
         except PlaceLookupError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
 
@@ -314,7 +314,7 @@ def create_tenant(
             timezone = resolve_timezone(place.lat, place.lng)
         except TimezoneResolutionError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
 
@@ -334,7 +334,7 @@ def create_tenant(
         address = (request.address or "").strip()
         if not display_name or not address:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     "salon_name and address are required when creating a tenant "
                     "from search coordinates"
@@ -345,7 +345,7 @@ def create_tenant(
             timezone = resolve_timezone(request.lat, request.lng)
         except TimezoneResolutionError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
 
@@ -358,7 +358,7 @@ def create_tenant(
         zip_code = (request.zip_code or "").strip()
         if not display_name or not address or not zip_code:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     "place_id is required unless salon_name, address, "
                     "and zip_code are provided manually, or lat/lng from search"
@@ -372,7 +372,7 @@ def create_tenant(
             auto_timezone = resolve_timezone_from_zip(zip_code)
         except TimezoneResolutionError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
 
@@ -383,7 +383,7 @@ def create_tenant(
             confirmed = request.confirmed_timezone.strip()
             if confirmed not in _IANA_TIMEZONES:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Unrecognized IANA timezone: {confirmed}",
                 )
             logger.info(
@@ -400,7 +400,7 @@ def create_tenant(
 
     if not display_name:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Salon name is required",
         )
 
@@ -525,7 +525,7 @@ def update_tenant_public_slug(
     slug = body.public_slug.strip().lower()
     if not _PUBLIC_SLUG_RE.match(slug) or not (2 <= len(slug) <= 32):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 "Slug must be 2–32 characters: lowercase letters, numbers, "
                 "and hyphens (cannot start or end with a hyphen)"
@@ -548,7 +548,7 @@ def update_tenant_public_slug(
             ) from exc
         if message == "slug_invalid":
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Invalid slug format",
             ) from exc
         raise HTTPException(
@@ -692,7 +692,7 @@ def bulk_replace_services(
         message = str(exc)
         if "duration_minutes is required" in message:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=message,
             ) from exc
         if "tenant not found" in message.lower():

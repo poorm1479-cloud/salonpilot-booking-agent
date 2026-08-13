@@ -83,6 +83,7 @@ def conversation_tenant(supabase_client: Client):
             {
                 "name": f"pytest-session-tenant-{suffix}",
                 "timezone": "America/Los_Angeles",
+                "public_slug": f"s{suffix}",
             }
         )
         .execute()

@@ -32,24 +32,35 @@ export async function generateMetadata({
 export default async function PublicBookPage({ params }: PageProps) {
   const { slug } = await params;
 
+  let page;
+  let loadError: unknown = null;
   try {
-    const page = await fetchPublicBookPage(slug);
-    return <BookFlow page={page} />;
+    page = await fetchPublicBookPage(slug);
   } catch (err) {
     if (err instanceof PublicBookApiError && err.status === 404) {
       notFound();
     }
+    loadError = err;
+  }
+
+  if (loadError) {
     return (
       <div className="bk-empty">
         <div>
           <h1>Something went wrong</h1>
           <p>
-            {err instanceof PublicBookApiError
-              ? err.message
+            {loadError instanceof PublicBookApiError
+              ? loadError.message
               : "Could not load this booking page."}
           </p>
         </div>
       </div>
     );
   }
+
+  if (!page) {
+    notFound();
+  }
+
+  return <BookFlow page={page} />;
 }

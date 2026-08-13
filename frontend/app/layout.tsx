@@ -27,10 +27,18 @@ export const metadata: Metadata = {
     "Booking, reminders, clients, and payments — in one clean tool built for stylists who work alone. From $15/month.",
   icons: {
     icon: [
+      { url: "/favicon.ico", sizes: "any" },
       { url: "/brand/favicon.png", type: "image/png", sizes: "32x32" },
       { url: "/brand/icon-192.png", type: "image/png", sizes: "192x192" },
+      { url: "/icon.png", type: "image/png", sizes: "192x192" },
     ],
+    shortcut: "/favicon.ico",
     apple: [
+      {
+        url: "/apple-icon.png",
+        type: "image/png",
+        sizes: "180x180",
+      },
       {
         url: "/brand/apple-touch-icon.png",
         type: "image/png",

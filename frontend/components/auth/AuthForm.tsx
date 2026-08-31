@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import type { FormEvent } from "react";
 
@@ -83,7 +84,7 @@ export function AuthForm({
     <form className="as-screen" onSubmit={handleSubmit}>
       <div className="as-logo-area">
         <Link href="/" className="as-wordmark">
-          <img
+          <Image
             src="/brand/favicon.svg"
             alt=""
             width={28}

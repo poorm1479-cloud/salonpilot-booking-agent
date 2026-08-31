@@ -419,10 +419,6 @@ export function ThreeDayView({
     () => visibleCenterDateKeys(startDate, variant),
     [startDate, variant],
   );
-  const anchorDateKey = centerDateKeys[0] ?? dateKeyFromLocalDate(startDate);
-  const anchorWindow = operatingWindowsByDateKey[anchorDateKey];
-  const todayWindow = operatingWindowsByDateKey[todayKey];
-
   useEffect(() => {
     const root = rootRef.current;
     if (!root || initialScrollDoneRef.current) {

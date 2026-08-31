@@ -320,8 +320,8 @@ export function TodayScreen() {
   );
 
   const monthStripDays = useMemo(
-    () => buildMonthStrip(selectedDate, now.dateKey, metaByDateKey),
-    [selectedDate, now.dateKey, metaByDateKey],
+    () => buildMonthStrip(selectedDate, now.dateKey),
+    [selectedDate, now.dateKey],
   );
 
   const dayBookings = useMemo(

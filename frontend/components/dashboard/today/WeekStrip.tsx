@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from "react";
 
-import type { DayBookingMeta } from "@/lib/supabase/bookings";
 import { dateKeyFromLocalDate } from "@/lib/supabase/bookings";
 
 export type WeekDay = {
@@ -81,7 +80,6 @@ function addDays(date: Date, days: number) {
 export function buildWeekStrip(
   selected: Date,
   todayKey: string,
-  _metaByDateKey: Record<string, DayBookingMeta> = {},
 ): WeekDay[] {
   const anchor = startOfDay(selected);
   const dayOfWeek = anchor.getDay();
@@ -109,7 +107,6 @@ export function buildWeekStrip(
 export function buildMonthStrip(
   selected: Date,
   todayKey: string,
-  metaByDateKey: Record<string, DayBookingMeta> = {},
 ): WeekDay[] {
   const year = selected.getFullYear();
   const month = selected.getMonth();

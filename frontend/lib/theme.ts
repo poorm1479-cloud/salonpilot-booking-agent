@@ -37,9 +37,9 @@ export type ColorModeMeta = {
 export const THEMES: ThemeMeta[] = [
   {
     id: "signal-blue",
-    label: "Warm Terracotta",
-    description: "Soft & earthy",
-    swatches: { primary: "#C97B5A", accent: "#C97B5A", bg: "#FAF6F1" },
+    label: "Salon Paper",
+    description: "Landing cream, navy & brass",
+    swatches: { primary: "#26333B", accent: "#B98A3E", bg: "#F5EFE6" },
   },
   {
     id: "warm-luxury",
@@ -90,7 +90,7 @@ export function isColorMode(
 }
 
 export function normalizeThemeId(value: string | null | undefined): ThemeId {
-  // Legacy id from earlier builds → Signal Blue.
+  // Legacy id from earlier builds → Salon Paper (signal-blue).
   if (value === "premium-navy") {
     return "signal-blue";
   }

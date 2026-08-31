@@ -258,38 +258,38 @@
   color-scheme: dark;
 }
 
-/* —— Warm Terracotta (calendar / product default) —— */
+/* —— Salon Paper (landing default; legacy ids: signal-blue, premium-navy) —— */
 :root,
 :root[data-theme="signal-blue"],
 :root[data-theme="signal-blue"][data-scheme="light"],
 :root[data-theme="premium-navy"],
 :root[data-theme="premium-navy"][data-scheme="light"] {
-  --brand-bg: #faf6f1;
-  --brand-surface: #faf6f1;
-  --brand-elevated: #fffaf5;
-  --brand-text: #3d2b1f;
-  --brand-muted: #a8917d;
-  --brand-primary: #c97b5a;
-  --brand-accent: #c97b5a;
-  --brand-success: #8fa377;
-  --brand-border: #e8dcd0;
-  --brand-on-primary: #fff7f1;
-  --brand-on-accent: #fff7f1;
-  --brand-accent-soft: #f0e4d8;
-  --brand-accent-200: #e8d4c8;
-  --brand-accent-300: #d9bfae;
-  --brand-accent-400: #cc9a7a;
-  --brand-accent-700: #8a4b2e;
-  --brand-accent-800: #6d3a22;
-  --brand-accent-900: #5a3a28;
-  --brand-success-soft: #edf1e4;
-  --brand-success-text: #4c5c3a;
-  --brand-success-border: #c5d4b8;
-  --brand-danger: #c75050;
+  --brand-bg: #f5efe6;
+  --brand-surface: #fffdf8;
+  --brand-elevated: #fffdf8;
+  --brand-text: #241f1b;
+  --brand-muted: #5a5147;
+  --brand-primary: #26333b;
+  --brand-accent: #b98a3e;
+  --brand-success: #6e7b5e;
+  --brand-border: #e0d8cc;
+  --brand-on-primary: #fffdf8;
+  --brand-on-accent: #241f1b;
+  --brand-accent-soft: #ebe0ce;
+  --brand-accent-200: #e4d5b8;
+  --brand-accent-300: #d4bc8a;
+  --brand-accent-400: #c6a45c;
+  --brand-accent-700: #8f6a2c;
+  --brand-accent-800: #735522;
+  --brand-accent-900: #574119;
+  --brand-success-soft: #e8ece4;
+  --brand-success-text: #4f5a43;
+  --brand-success-border: #c5ceb8;
+  --brand-danger: #b84a4a;
   --brand-focus-ring: color-mix(in srgb, var(--brand-accent) 22%, transparent);
-  --brand-shadow: 0 18px 50px color-mix(in srgb, var(--brand-text) 8%, transparent);
-  --brand-faint: #c9bba8;
-  --brand-accent-border: color-mix(in srgb, var(--brand-accent) 45%, white);
+  --brand-shadow: 0 18px 50px color-mix(in srgb, var(--brand-text) 10%, transparent);
+  --brand-faint: #8a8074;
+  --brand-accent-border: color-mix(in srgb, var(--brand-accent) 40%, white);
   --brand-accent-dark: var(--brand-accent-700);
   --brand-green-dark: color-mix(in srgb, var(--brand-success) 78%, black);
   color-scheme: light;
@@ -297,31 +297,31 @@
 
 :root[data-theme="signal-blue"][data-scheme="dark"],
 :root[data-theme="premium-navy"][data-scheme="dark"] {
-  --brand-bg: #1a1410;
-  --brand-surface: #1a1410;
-  --brand-elevated: #241c18;
-  --brand-text: #f7f0ea;
-  --brand-muted: #c4b0a0;
-  --brand-primary: #c97b5a;
-  --brand-accent: #d9906f;
-  --brand-success: #8fa377;
-  --brand-border: #3d322c;
-  --brand-on-primary: #fff7f1;
-  --brand-on-accent: #1a1410;
-  --brand-accent-soft: #2e221c;
-  --brand-accent-200: #3d2e26;
-  --brand-accent-300: #5c4538;
-  --brand-accent-400: #8a6048;
-  --brand-accent-700: #e8b89a;
-  --brand-accent-800: #f0cdb8;
-  --brand-accent-900: #f8e4d8;
-  --brand-success-soft: #1e2a1a;
-  --brand-success-text: #b8d4a8;
-  --brand-success-border: #3a5032;
+  --brand-bg: #1b262d;
+  --brand-surface: #243039;
+  --brand-elevated: #2c3a44;
+  --brand-text: #f5efe6;
+  --brand-muted: #b8aea2;
+  --brand-primary: #26333b;
+  --brand-accent: #c9a04e;
+  --brand-success: #8a9878;
+  --brand-border: #35444e;
+  --brand-on-primary: #fffdf8;
+  --brand-on-accent: #1b262d;
+  --brand-accent-soft: #2f3a2a;
+  --brand-accent-200: #3d4a32;
+  --brand-accent-300: #5c6a42;
+  --brand-accent-400: #8a7848;
+  --brand-accent-700: #e0c988;
+  --brand-accent-800: #ead9ae;
+  --brand-accent-900: #f3e8c8;
+  --brand-success-soft: #243028;
+  --brand-success-text: #c5d4b8;
+  --brand-success-border: #3a5040;
   --brand-danger: #e88888;
   --brand-focus-ring: color-mix(in srgb, var(--brand-accent) 30%, transparent);
   --brand-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-  --brand-faint: #9a8878;
+  --brand-faint: #9a9288;
   --brand-accent-border: color-mix(in srgb, var(--brand-accent) 35%, black);
   --brand-accent-dark: var(--brand-accent-700);
   --brand-green-dark: color-mix(in srgb, var(--brand-success) 70%, white);

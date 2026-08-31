@@ -3,10 +3,10 @@
    PC extensions live under @media (min-width: 900px). */
 
 .sp-app {
-  /* Warm terracotta — synced with themes.css default (signal-blue) */
+  /* Salon Paper — synced with themes.css default (signal-blue / landing) */
   --sp-bg: var(--brand-bg);
   --sp-surface: var(--brand-bg);
-  --sp-elevated: var(--brand-elevated, #fffaf5);
+  --sp-elevated: var(--brand-elevated, #fffdf8);
   --sp-text: var(--brand-text);
   --sp-muted: var(--brand-muted);
   --sp-faint: var(--brand-faint);
@@ -20,7 +20,7 @@
   --sp-accent-soft: var(--brand-accent-soft);
   --sp-success-soft: var(--brand-success-soft);
   --sp-secondary: var(--brand-accent-soft);
-  --sp-warning: #c4a06a;
+  --sp-warning: #b98a3e;
   --sp-danger: var(--brand-danger);
   --sp-danger-soft: color-mix(in srgb, var(--brand-danger) 12%, var(--brand-bg));
   --sp-break-bg: var(--brand-accent-soft);
@@ -31,9 +31,9 @@
   --sp-accent-300: var(--brand-accent-300);
   --sp-accent-700: var(--brand-accent-700);
   --sp-accent-800: var(--brand-accent-800);
-  --sp-now: #e53935;
-  --sp-agent-fab: #6b4e63;
-  --sp-font: var(--font-sans), sans-serif;
+  --sp-now: #c75050;
+  --sp-agent-fab: #26333b;
+  --sp-font: var(--font-landing-sans), var(--font-sans), "IBM Plex Sans", sans-serif;
   --sp-nav-h: 64px;
   --sp-side-w: 228px;
   --sp-fab-size: 52px;
@@ -41,43 +41,43 @@
   --sp-fab-inset-x: max(16px, calc(50% - 240px + 16px));
   --sp-fab-stack-bottom: calc(var(--sp-nav-h) + 16px + env(safe-area-inset-bottom));
   --sp-success-text: var(--brand-success-text);
-  /* Appointment tone fills */
-  --sp-tone-accent-bg: #fbeae0;
+  /* Appointment tone fills — landing-aligned neutrals */
+  --sp-tone-accent-bg: #f0e6d4;
   --sp-tone-accent-bar: var(--brand-accent);
   --sp-tone-accent-text: var(--brand-accent-700);
-  --sp-tone-ink-bg: #f0ebe6;
-  --sp-tone-ink-bar: #8a7361;
-  --sp-tone-ink-text: #5a3a28;
-  --sp-tone-coral-bg: #fbeae0;
+  --sp-tone-ink-bg: #ebe6df;
+  --sp-tone-ink-bar: #5a5147;
+  --sp-tone-ink-text: #241f1b;
+  --sp-tone-coral-bg: #f0e6d4;
   --sp-tone-coral-bar: var(--brand-accent);
   --sp-tone-coral-text: var(--brand-accent-700);
-  --sp-tone-teal-bg: #edf1e4;
+  --sp-tone-teal-bg: #e8ece4;
   --sp-tone-teal-bar: var(--brand-success);
   --sp-tone-teal-text: var(--brand-success-text);
-  --sp-tone-amber-bg: #f5efe4;
-  --sp-tone-amber-bar: #c4a06a;
-  --sp-tone-amber-text: #6b5438;
-  --sp-tone-sky-bg: #f3eaf0;
-  --sp-tone-sky-bar: #b285a6;
-  --sp-tone-sky-text: #6b3f5c;
-  --sp-tone-rose-bg: #fce8ef;
-  --sp-tone-rose-bar: #d65a7a;
-  --sp-tone-rose-text: #8f2f4d;
-  --sp-tone-violet-bg: #f0e8f8;
-  --sp-tone-violet-bar: #7e5cad;
-  --sp-tone-violet-text: #4f3278;
-  --sp-tone-mint-bg: #e7f5f1;
-  --sp-tone-mint-bar: #4a9b8e;
-  --sp-tone-mint-text: #2f665d;
-  --sp-tone-plum-bg: #f5e8f0;
-  --sp-tone-plum-bar: #9b4d7a;
-  --sp-tone-plum-text: #6b3056;
-  --sp-tone-slate-bg: #eceff3;
-  --sp-tone-slate-bar: #6b7280;
-  --sp-tone-slate-text: #434a54;
-  --sp-tone-berry-bg: #f9e6ec;
-  --sp-tone-berry-bar: #b83d5e;
-  --sp-tone-berry-text: #7b2840;
+  --sp-tone-amber-bg: #f3ebd8;
+  --sp-tone-amber-bar: #b98a3e;
+  --sp-tone-amber-text: #8f6a2c;
+  --sp-tone-sky-bg: #e6ebef;
+  --sp-tone-sky-bar: #5a6b78;
+  --sp-tone-sky-text: #26333b;
+  --sp-tone-rose-bg: #f3e6e8;
+  --sp-tone-rose-bar: #a86a72;
+  --sp-tone-rose-text: #6b3f46;
+  --sp-tone-violet-bg: #ebe6ef;
+  --sp-tone-violet-bar: #6b6278;
+  --sp-tone-violet-text: #3f3a4a;
+  --sp-tone-mint-bg: #e4efe9;
+  --sp-tone-mint-bar: #5a8a78;
+  --sp-tone-mint-text: #3a5a4e;
+  --sp-tone-plum-bg: #efe6ea;
+  --sp-tone-plum-bar: #7a5a6a;
+  --sp-tone-plum-text: #4a3540;
+  --sp-tone-slate-bg: #e8ebee;
+  --sp-tone-slate-bar: #5a6570;
+  --sp-tone-slate-text: #26333b;
+  --sp-tone-berry-bg: #f0e4e8;
+  --sp-tone-berry-bar: #8a4a5a;
+  --sp-tone-berry-text: #5a3040;
 
   min-height: 100vh;
   min-height: 100dvh;
@@ -6124,11 +6124,11 @@ button.sp-settings-row:disabled .sp-settings-label {
 /* —— PC extension hooks (sidebar nav; screens stay same components) —— */
 @media (min-width: 900px) {
   .sp-app {
-    --sp-nav-pc-bg: #2a2421;
-    --sp-nav-pc-fg: #f6efe8;
-    --sp-nav-pc-muted: color-mix(in srgb, #f6efe8 64%, transparent);
-    --sp-nav-pc-border: color-mix(in srgb, #f6efe8 12%, transparent);
-    --sp-nav-pc-hover: color-mix(in srgb, #f6efe8 8%, transparent);
+    --sp-nav-pc-bg: #1b262d;
+    --sp-nav-pc-fg: #f5efe6;
+    --sp-nav-pc-muted: color-mix(in srgb, #f5efe6 64%, transparent);
+    --sp-nav-pc-border: color-mix(in srgb, #f5efe6 12%, transparent);
+    --sp-nav-pc-hover: color-mix(in srgb, #f5efe6 8%, transparent);
     --sp-nav-pc-active: color-mix(in srgb, var(--sp-accent) 34%, transparent);
   }
 

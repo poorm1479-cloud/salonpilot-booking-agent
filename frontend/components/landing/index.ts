@@ -1,1 +1,13 @@
 export { LandingPage } from "@/components/landing/LandingPage";
+export { LandingNav } from "@/components/landing/LandingNav";
+export { LandingHero } from "@/components/landing/LandingHero";
+export { LandingHow } from "@/components/landing/LandingHow";
+export { LandingFeatures } from "@/components/landing/LandingFeatures";
+export { LandingPricing } from "@/components/landing/LandingPricing";
+export { LandingQuote } from "@/components/landing/LandingQuote";
+export { LandingCta } from "@/components/landing/LandingCta";
+export { LandingFooter } from "@/components/landing/LandingFooter";
+export { PhoneMockup } from "@/components/landing/PhoneMockup";
+export { LandingButton } from "@/components/landing/LandingButton";
+export { SectionHead } from "@/components/landing/SectionHead";
+export { scrollToLandingHash } from "@/components/landing/scrollToLandingHash";

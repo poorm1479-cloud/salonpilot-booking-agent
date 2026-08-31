@@ -54,8 +54,8 @@ export default function HomePage() {
           minHeight: "100dvh",
           display: "grid",
           placeItems: "center",
-          background: "#08090A",
-          color: "#8A8F98",
+          background: "#F5EFE6",
+          color: "#5A5147",
           fontSize: 14,
         }}
       >

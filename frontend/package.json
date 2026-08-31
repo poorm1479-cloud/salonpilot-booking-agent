@@ -10,7 +10,7 @@
     "predev": "npm run sync:shared",
     "prebuild": "npm run sync:shared",
     "pretypecheck": "npm run sync:shared",
-    "dev": "next dev",
+    "dev": "next dev --webpack",
     "build": "node ./scripts/sync-shared.mjs && next build",
     "start": "next start --hostname 0.0.0.0",
     "lint": "eslint",

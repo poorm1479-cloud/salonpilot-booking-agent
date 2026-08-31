@@ -1469,18 +1469,72 @@
   opacity: 0.55;
 }
 
-/* ---- Auth screen (login/signup) — prefix: as- ---- */
+/* ---- Auth screen (login/signup) — Salonpilot landing theme — prefix: as- ---- */
 
-.as-root {
-  font-family: var(--font-sans), sans-serif;
-  background: var(--brand-bg);
-  color: var(--brand-text);
-  min-height: 100dvh;
-  transition: background 0.3s, color 0.3s;
-  -webkit-font-smoothing: antialiased;
-  position: relative;
+html:has(.as-root),
+html:has(.as-root) body {
+  background: #f5efe6;
 }
 
+.as-root {
+  --paper: #f5efe6;
+  --paper-deep: #ebe0ce;
+  --white: #fffdf8;
+  --ink: #241f1b;
+  --ink-soft: #5a5147;
+  --navy: #26333b;
+  --navy-2: #1b262d;
+  --brass: #b98a3e;
+  --brass-deep: #8f6a2c;
+  --sage: #6e7b5e;
+  --sage-deep: #4f5a43;
+  --line: rgba(36, 31, 27, 0.14);
+  --danger: #9b3d3d;
+  --success: #4f5a43;
+
+  font-family: var(--font-landing-sans), "IBM Plex Sans", sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+  overflow-x: hidden;
+}
+
+.as-root::before {
+  content: "";
+  position: absolute;
+  width: min(520px, 90vw);
+  height: min(520px, 90vw);
+  top: -12%;
+  right: -8%;
+  background: radial-gradient(circle, var(--paper-deep) 0%, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.as-root::after {
+  content: "";
+  position: absolute;
+  width: min(420px, 80vw);
+  height: min(420px, 80vw);
+  bottom: -18%;
+  left: -12%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--brass) 18%, transparent) 0%,
+    transparent 72%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+.as-root-loading {
+  display: grid;
+  place-items: center;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
 
 .as-root *,
 .as-root *::before,
@@ -1495,20 +1549,24 @@
   padding: 0;
 }
 
-.as-theme-toggle {
-  position: fixed;
-  top: 12px;
-  right: 12px;
-  z-index: 200;
+@media (prefers-reduced-motion: reduce) {
+  .as-root *,
+  .as-root *::before,
+  .as-root *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }
 
 .as-layout {
+  position: relative;
+  z-index: 1;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: var(--brand-bg);
 }
 
 .as-main {
@@ -1531,26 +1589,21 @@
   width: 100%;
   margin: 0 auto;
   justify-content: center;
-  animation: as-fadeIn 0.3s ease;
+  animation: as-fadeIn 0.45s ease;
 }
 
 @media (min-width: 900px) {
   .as-screen {
     flex: 0 1 auto;
     min-height: auto;
-    padding: 48px 40px;
-  }
-
-  .as-theme-toggle {
-    top: 16px;
-    right: 16px;
+    padding: 48px 32px 56px;
   }
 }
 
 @keyframes as-fadeIn {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
@@ -1560,39 +1613,53 @@
 
 .as-logo-area {
   text-align: center;
-  margin-bottom: 40px;
-  margin-top: 20px;
+  margin-bottom: 36px;
+  margin-top: 8px;
 }
 
-.as-logo-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  background: transparent;
-  margin: 0 auto 16px;
-  display: flex;
+.as-wordmark {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  gap: 10px;
+  font-family: var(--font-landing-display), Fraunces, serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: 1.55rem;
+  color: var(--ink);
+  text-decoration: none;
+  letter-spacing: -0.01em;
+  margin-bottom: 22px;
+  transition: color 0.2s ease;
 }
 
-.as-logo-icon-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.as-wordmark-icon {
   display: block;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.as-wordmark:hover {
+  color: var(--navy);
 }
 
 .as-logo-area h1 {
-  font-size: 24px;
-  font-weight: 600;
-  margin-bottom: 6px;
-  color: var(--brand-text);
+  font-family: var(--font-landing-display), Fraunces, serif;
+  font-size: clamp(1.65rem, 3.5vw, 1.95rem);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  margin: 0 0 10px;
+  color: var(--ink);
 }
 
 .as-logo-area p {
-  font-size: 14px;
-  color: var(--brand-muted);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  max-width: 32ch;
+  margin: 0 auto;
 }
 
 .as-form-group {
@@ -1601,32 +1668,33 @@
 
 .as-form-group label {
   display: block;
-  font-size: 13px;
-  color: var(--brand-muted);
-  margin-bottom: 6px;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+  margin-bottom: 7px;
   font-weight: 500;
 }
 
 .as-form-group input {
   width: 100%;
-  padding: 14px 16px;
-  border-radius: 12px;
-  border: 1.5px solid var(--brand-border);
-  background: var(--brand-surface);
-  color: var(--brand-text);
-  font-size: 15px;
+  padding: 13px 15px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 0.95rem;
   outline: none;
-  transition: border-color 0.2s;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
   font-family: inherit;
 }
 
 .as-form-group input:focus {
-  border-color: var(--brand-accent);
+  border-color: var(--navy);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--navy) 12%, transparent);
 }
 
 .as-form-group input::placeholder {
-  color: var(--brand-muted);
-  opacity: 0.6;
+  color: var(--ink-soft);
+  opacity: 0.55;
 }
 
 .as-password-wrap {
@@ -1634,72 +1702,78 @@
 }
 
 .as-password-wrap input {
-  padding-right: 48px;
+  padding-right: 56px;
 }
 
 .as-icon-btn {
   position: absolute;
-  right: 12px;
+  right: 10px;
   top: 50%;
   transform: translateY(-50%);
   background: none;
   border: none;
-  color: var(--brand-muted);
+  color: var(--ink-soft);
   cursor: pointer;
-  padding: 4px;
+  padding: 4px 6px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 0.82rem;
+  font-weight: 500;
 }
 
 .as-icon-btn:hover {
-  color: var(--brand-text);
+  color: var(--ink);
 }
 
 .as-forgot {
   display: flex;
   justify-content: flex-end;
-  margin-top: -8px;
-  margin-bottom: 8px;
+  margin-top: -6px;
+  margin-bottom: 10px;
 }
 
 .as-btn-primary {
   width: 100%;
-  padding: 16px;
-  border-radius: 28px;
-  border: none;
-  background: var(--brand-accent);
-  color: var(--brand-on-accent);
-  font-size: 16px;
-  font-weight: 600;
+  padding: 14px 22px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: var(--navy);
+  color: var(--white);
+  font-size: 0.95rem;
+  font-weight: 500;
   cursor: pointer;
-  transition: opacity 0.2s;
-  margin-top: 8px;
+  transition: background 0.2s ease, transform 0.18s ease;
+  margin-top: 6px;
   font-family: inherit;
 }
 
 .as-btn-primary:hover {
-  opacity: 0.9;
+  background: var(--navy-2);
+}
+
+.as-btn-primary:active {
+  transform: translateY(1px);
 }
 
 .as-btn-primary:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: not-allowed;
+  transform: none;
 }
 
 .as-btn-secondary {
   width: 100%;
-  padding: 14px;
-  border-radius: 28px;
-  border: 1.5px solid var(--brand-border);
+  padding: 13px 18px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
   background: transparent;
-  color: var(--brand-text);
-  font-size: 15px;
+  color: var(--ink);
+  font-size: 0.92rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.2s;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.18s ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1708,26 +1782,38 @@
 }
 
 .as-btn-secondary:hover {
-  border-color: var(--brand-muted);
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--white) 55%, transparent);
+}
+
+.as-btn-secondary:active {
+  transform: translateY(1px);
 }
 
 .as-btn-secondary:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+  transform: none;
+}
+
+.as-btn-secondary-spaced {
+  margin-top: 10px;
 }
 
 .as-btn-text {
   background: none;
   border: none;
-  color: var(--brand-muted);
-  font-size: 14px;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 500;
   cursor: pointer;
-  padding: 12px;
+  padding: 0;
   font-family: inherit;
+  transition: color 0.2s ease;
 }
 
 .as-btn-text:hover {
-  color: var(--brand-text);
+  color: var(--brass-deep);
 }
 
 .as-btn-text:disabled {
@@ -1739,9 +1825,9 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  margin: 20px 0;
-  color: var(--brand-muted);
-  font-size: 13px;
+  margin: 22px 0;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
 }
 
 .as-divider::before,
@@ -1749,56 +1835,57 @@
   content: "";
   flex: 1;
   height: 1px;
-  background: var(--brand-border);
+  background: var(--line);
 }
 
 .as-social-icon {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
 }
 
 .as-switch {
   text-align: center;
-  margin-top: 20px;
-  font-size: 13px;
-  color: var(--brand-muted);
+  margin-top: 24px;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
 }
 
 .as-switch a,
 .as-switch-link {
-  color: var(--brand-accent);
+  color: var(--brass-deep);
   text-decoration: none;
-  font-size: 13px;
+  font-size: inherit;
   font-weight: 500;
   background: none;
   border: none;
   padding: 0;
   cursor: pointer;
   font-family: inherit;
+  transition: color 0.2s ease;
 }
 
 .as-switch a:hover,
 .as-switch-link:hover {
-  opacity: 0.85;
+  color: var(--navy);
 }
 
 .as-msg {
-  font-size: 13px;
+  font-size: 0.86rem;
   line-height: 1.45;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: 7px;
   margin-bottom: 16px;
 }
 
 .as-msg-error {
-  background: color-mix(in srgb, var(--brand-danger) 14%, transparent);
-  color: var(--brand-danger);
-  border: 1px solid color-mix(in srgb, var(--brand-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--white));
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
 }
 
 .as-msg-info {
-  background: color-mix(in srgb, var(--brand-success) 14%, transparent);
-  color: var(--brand-success);
-  border: 1px solid color-mix(in srgb, var(--brand-success) 35%, transparent);
+  background: color-mix(in srgb, var(--sage) 14%, var(--white));
+  color: var(--sage-deep);
+  border: 1px solid color-mix(in srgb, var(--sage) 32%, transparent);
 }

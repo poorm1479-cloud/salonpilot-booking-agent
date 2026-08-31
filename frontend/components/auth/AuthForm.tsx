@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import type { FormEvent } from "react";
 
@@ -83,21 +82,21 @@ export function AuthForm({
   return (
     <form className="as-screen" onSubmit={handleSubmit}>
       <div className="as-logo-area">
-        <div className="as-logo-icon">
-          <Image
-            src="/brand/icon-192.png"
+        <Link href="/" className="as-wordmark">
+          <img
+            src="/brand/favicon.svg"
             alt=""
-            width={56}
-            height={56}
-            className="as-logo-icon-img"
-            priority
+            width={28}
+            height={28}
+            className="as-wordmark-icon"
           />
-        </div>
+          Salonpilot
+        </Link>
         <h1>{isLogin ? "Welcome back" : "Create your account"}</h1>
         <p>
           {isLogin
-            ? "Sign in to manage your salon"
-            : "Start managing your salon in minutes"}
+            ? "Sign in to manage your salon — every call, answered."
+            : "Start answering every call in minutes."}
         </p>
       </div>
 
@@ -148,7 +147,6 @@ export function AuthForm({
           <button
             type="button"
             className="as-btn-text"
-            style={{ padding: 0, fontSize: 13 }}
             disabled={busy}
             onClick={onForgotPassword}
           >
@@ -181,8 +179,7 @@ export function AuthForm({
 
       <button
         type="button"
-        className="as-btn-secondary"
-        style={{ marginTop: 10 }}
+        className="as-btn-secondary as-btn-secondary-spaced"
         disabled={busy}
         onClick={() => onSocialClick("apple")}
       >

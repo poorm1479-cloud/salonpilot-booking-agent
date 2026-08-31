@@ -179,17 +179,7 @@ export function AuthScreen({ mode }: AuthScreenProps) {
   return (
     <Suspense
       fallback={
-        <div
-          className="as-root"
-          style={{
-            display: "grid",
-            placeItems: "center",
-            color: "var(--brand-muted)",
-            fontSize: 14,
-          }}
-        >
-          Loading…
-        </div>
+        <div className="as-root as-root-loading">Loading…</div>
       }
     >
       <AuthScreenInner mode={mode} />
